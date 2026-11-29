@@ -1,9 +1,10 @@
-# 打包产物
-*.apk
-*.zip
+# 打包产物（仅根目录发布包）
+/*.apk
+/*.zip
 
 # 依赖与构建目录
 node_modules/
 dist/
 build/
 .tauri/
+
