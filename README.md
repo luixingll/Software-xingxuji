@@ -178,4 +178,4 @@ supabase/
 
 ## License
 
-[MIT](./LICENSE) © luixingll
+(./LICENSE) © luixingll
