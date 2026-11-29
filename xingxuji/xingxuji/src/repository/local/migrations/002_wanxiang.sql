@@ -1,0 +1,14 @@
+ALTER TABLE book_record ADD COLUMN translator TEXT;
+ALTER TABLE book_record ADD COLUMN publisher TEXT;
+ALTER TABLE movie_record ADD COLUMN status TEXT;
+ALTER TABLE movie_record ADD COLUMN actors TEXT;
+ALTER TABLE travel_record ADD COLUMN status TEXT;
+ALTER TABLE travel_record ADD COLUMN expenses TEXT;
+ALTER TABLE travel_record ADD COLUMN packing_list TEXT;
+ALTER TABLE social_record ADD COLUMN contact_ids TEXT;
+ALTER TABLE contacts ADD COLUMN relation TEXT;
+ALTER TABLE contacts ADD COLUMN nickname TEXT;
+ALTER TABLE contacts ADD COLUMN phone TEXT;
+ALTER TABLE contacts ADD COLUMN address TEXT;
+CREATE INDEX ix_contacts_relation ON contacts(profile_id,is_archived,relation,name);
+INSERT INTO archive_meta(key,value) VALUES('wanxiang_fields','1');

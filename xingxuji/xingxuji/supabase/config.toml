@@ -1,0 +1,33 @@
+[functions.web-backups]
+verify_jwt = false
+
+[functions.notify-dispatch]
+verify_jwt = false
+
+[functions.auth-recover]
+verify_jwt = false
+
+[functions.admin-users-list]
+verify_jwt = false
+
+[functions.admin-user-detail]
+verify_jwt = false
+
+[functions.admin-user-export]
+verify_jwt = false
+
+[functions.admin-user-notify]
+verify_jwt = false
+
+[functions.admin-user-purge-old]
+verify_jwt = false
+
+[functions.admin-user-delete]
+verify_jwt = false
+
+[functions.admin-audit]
+verify_jwt = false
+
+[functions.admin-cleanup]
+verify_jwt = false
+

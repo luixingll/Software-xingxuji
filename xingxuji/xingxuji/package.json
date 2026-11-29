@@ -1,0 +1,57 @@
+{
+  "name": "xingxuji",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "postinstall": "node scripts/prepare-llama.mjs",
+    "desktop:local-ai": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-local-ai.ps1",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@aparajita/capacitor-secure-storage": "^8.0.1",
+    "@capacitor-community/sqlite": "^8.1.1",
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/camera": "^8.2.6",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/file-transfer": "^2.0.6",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/ios": "^8.6.2",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/share": "^8.0.3",
+    "@capacitor/splash-screen": "^8.0.2",
+    "@capgo/capacitor-speech-recognition": "8.6.0",
+    "@noble/hashes": "^2.4.0",
+    "@supabase/supabase-js": "2.99.2",
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-fs": "^2.7.1",
+    "@tauri-apps/plugin-sql": "^2.6.0",
+    "@vueuse/core": "^14.4.0",
+    "@zip.js/zip.js": "^2.25.0",
+    "chart.js": "4.5.1",
+    "llama-cpp-capacitor": "0.1.5",
+    "lucide-vue-next": "0.577.0",
+    "lunar-javascript": "^1.7.8",
+    "pinia": "^3.0.4",
+    "sql.js": "^1.17.0",
+    "vue": "3.5.45",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
+    "@tailwindcss/vite": "4.2.1",
+    "@tauri-apps/cli": "^2.12.6",
+    "@vitejs/plugin-vue": "5.2.4",
+    "tailwindcss": "4.2.1",
+    "vite": "6.4.6"
+  }
+}

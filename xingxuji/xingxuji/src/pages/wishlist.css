@@ -1,0 +1,44 @@
+.wish-page, .wish-dialog {
+  --wish-someday: #7b642c;
+  --wish-category-text: #536851;
+  --wish-category-bg: #e8eee3;
+}
+[data-theme="dark"] :is(.wish-page,.wish-dialog) {
+  --wish-someday: #d9c68f;
+  --wish-category-text: #c8d7bd;
+  --wish-category-bg: #303b32;
+}
+.wish-page { display: grid; gap: .9rem; min-width: 0; }
+.wish-page .wish-page-header { margin-bottom: 0; }
+.wish-touch { min-width: 44px; min-height: 44px; }
+.wish-overview { display: flex; flex-wrap: wrap; gap: .75rem 1.1rem; align-items: center; padding: 1rem; }
+.wish-progress { flex: 1 1 15rem; min-width: 0; }
+.wish-progress-caption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; font-weight: 650; }
+.wish-progress-total { display: inline-flex; align-items: center; gap: .4rem; }
+.wish-progress-total svg { color: var(--accent); }
+.wish-progress-meter { display: block; appearance: none; width: 100%; height: .45rem; margin-top: .6rem; border: 0; border-radius: 1rem; background: var(--accent-soft); }
+.wish-progress-meter::-webkit-progress-bar { border-radius: 1rem; background: var(--accent-soft); }
+.wish-progress-meter::-webkit-progress-value { border-radius: 1rem; background: var(--accent); }
+.wish-progress-meter::-moz-progress-bar { border-radius: 1rem; background: var(--accent); }
+.wish-category-tabs { display: flex; flex-wrap: wrap; gap: .35rem; }
+.wish-category, .wish-stamp { display: inline-flex; width: fit-content; max-width: 100%; align-items: center; gap: .2rem; font-size: .8rem; padding: .18rem .45rem; overflow-wrap: anywhere; }
+.wish-category { border-radius: .45rem; color: var(--wish-category-text); background: var(--wish-category-bg); }
+.wish-stamp { border: 1px solid var(--accent); border-radius: .35rem; color: var(--accent); font-weight: 650; }
+.wish-group { display: grid; gap: .55rem; }
+.wish-group-heading { margin: 0; }
+.wish-group-toggle { display: flex; align-items: center; justify-content: space-between; gap: .25rem; width: 100%; text-align: start; padding: .38rem .75rem; font-weight: 700; }
+.wish-group-toggle small { margin-inline-start: .3rem; }
+.wish-chevron-open { transform: rotate(180deg); }
+.wish-empty { margin: 0; padding: .1rem .7rem .3rem; font-size: .86rem; }
+.wish-leaving { opacity: 0; }
+.wish-pager { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .45rem; margin-top: .3rem; }
+.wish-prose { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wish-dialog { width: min(37rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 1.5rem); margin: auto; padding: 1rem; color: var(--text); }
+.wish-dialog[open] { display: grid; align-content: start; gap: .7rem; }
+.wish-dialog::backdrop { background: rgb(25 20 33 / 52%); }
+.wish-detail-dialog { width: min(54rem, calc(100% - 1.5rem)); }
+.wish-small-dialog { width: min(28rem, calc(100% - 1.5rem)); }
+.wish-dialog p { margin: 0; overflow-wrap: anywhere; }
+.wish-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: .4rem; min-width: 0; }
+.wish-dialog h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; font: 700 1.2rem/1.4 var(--serif); }
+.wish-dialog :is(input:not([type="radio"]):not([type="file"]),select,textarea) { max-width: 100%; min-width: 0; }

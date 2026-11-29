@@ -1,0 +1,26 @@
+{
+  "appId": "com.xingxuji.app",
+  "appName": "星序集",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    },
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "backgroundColor": "#211d2b",
+      "showSpinner": false,
+      "androidSplashResourceName": "xingxuji_splash_blank",
+      "launchFadeOutDuration": 0
+    },
+    "CapacitorSQLite": {
+      "iosDatabaseLocation": "Documents",
+      "iosIsEncryption": false,
+      "androidIsEncryption": false
+    }
+  }
+}

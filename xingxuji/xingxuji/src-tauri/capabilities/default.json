@@ -1,0 +1,41 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "archive",
+  "description": "本机档案与用户明确选择的导出目标",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "sql:default",
+    "sql:allow-execute",
+    "dialog:allow-save",
+    "dialog:allow-open",
+    "store:default",
+    "updater:default",
+    "fs:allow-exists",
+    "fs:allow-stat",
+    "fs:allow-read-file",
+    "fs:allow-write-file",
+    "fs:allow-read-dir",
+    "fs:allow-mkdir",
+    "fs:allow-remove",
+    "fs:allow-rename",
+    "fs:allow-copy-file",
+    "fs:allow-open",
+    "fs:allow-read",
+    "fs:allow-write",
+    "fs:allow-seek",
+    { "identifier": "fs:scope", "allow": [
+      { "path": "$APPDATA" },
+      { "path": "$APPDATA/photos" },
+      { "path": "$APPDATA/trash" },
+      { "path": "$APPDATA/backups" },
+      { "path": "$APPDATA/.archive-tmp" },
+      { "path": "$APPLOCALDATA/archive-models" },
+      { "path": "$APPDATA/photos/**" },
+      { "path": "$APPDATA/trash/**" },
+      { "path": "$APPDATA/backups/**" },
+      { "path": "$APPDATA/.archive-tmp/**" },
+      { "path": "$APPLOCALDATA/archive-models/**" }
+    ] }
+  ]
+}

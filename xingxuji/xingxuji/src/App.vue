@@ -1,0 +1,269 @@
+<script setup>
+import { BookOpen, CalendarDays, Cloud, Download, Home, Moon, Orbit, Sun, Timer, WandSparkles } from 'lucide-vue-next'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { activeArchiveId, demoMode, disposeAuth, signOut, startLocalArchiveMaintenance, syncStatus, user } from './repository/index.ts'
+import { appStore } from './stores/appStore.js'
+import { hideNativeSplash } from './utils/nativeSplash.js'
+import { pinia } from './stores/accountStores.js'
+import { currentSyncConflict } from './repository/local/sync.ts'
+import { useTimerStore } from './stores/timerStore.js'
+import { stopNativeLifecycle } from './utils/nativeLifecycle.js'
+import { invalidatePages } from './lib/pageCache.js'
+import { webBackupNotice, dismissWebBackupNotice } from './repository/cloud/backupNotice.js'
+import { invalidateReviews } from './lib/reviewCache.js'
+import { flushPhotoCleanup } from './lib/photos.js'
+import NavigationDrawer from './components/NavigationDrawer.vue'
+import TopNavigation from './components/TopNavigation.vue'
+import ProfileAvatar from './components/profile/ProfileAvatar.vue'
+import { recordSectionTitle } from './components/records/recordKinds.js'
+import { profileAvatar, profileName, profileTheme as theme, startProfileSync, toggleProfileTheme } from './lib/profileData.js'
+import { isWebAccount, checkAdministrator, isAdministrator, unreadMessages, refreshUnreadMessages } from './lib/webManagement.js'
+import { createAppBack } from './utils/appBack.js'
+import { nativeOS } from './utils/platform.ts'
+import { localArchiveBuild } from './lib/ai/archiveBuild.js'
+
+const SyncConflictDialog = defineAsyncComponent(() => import('./components/SyncConflictDialog.vue'))
+const WebBackupDialog = defineAsyncComponent(() => import('./components/WebBackupDialog.vue'))
+const route = useRoute()
+const router = useRouter()
+const topbarTitle = computed(() => route.name === 'record-detail'
+  ? recordSectionTitle(route.params.kind, route.meta.title)
+  : route.meta.title)
+const standaloneRoutes = new Set(['login','welcome','reset-password'])
+const showLogout = !demoMode
+const cloudConnected = ref(false)
+const storageLabel = computed(() => cloudConnected.value || isWebAccount ? '已连接云同步' : '本地档案 · SQLite')
+let stopProfileSync
+let stopLocalMaintenance
+let stopTimer
+let stopReminders
+let mounted = false
+const reminderAlert = ref('')
+const navOpen = ref(false)
+const navDrawer = ref(null)
+const backupOpen = ref(false)
+const backupNotice = ref(null)
+const globalError = ref('')
+let noticeRequest = 0
+let inboxTimer
+let stopNativeBack
+let exitHintTimer
+const exitHint = ref('')
+const appBack = createAppBack(router, message => {
+  clearTimeout(exitHintTimer)
+  exitHint.value = message
+  if (message) exitHintTimer = setTimeout(() => { exitHint.value = '' }, 2000)
+})
+provide('xingxuji-back', () => appBack.back())
+const native = appStore.platform.native
+const showBack = computed(() => native && route.name !== 'home')
+watch([navOpen,activeArchiveId], async ([open, archive], _, onCleanup) => {
+  if (!open) return
+  let current = true
+  onCleanup(() => { current = false })
+  cloudConnected.value = false
+  if (!archive || appStore.direct) return
+  try {
+    const state = await syncStatus()
+    if (current) cloudConnected.value = state.enabled
+  } catch { /* Keep the local label while sync status is unavailable. */ }
+})
+
+const navigation = [
+  { path: '/home', name: '动态首页', key: 'home', icon: Home },
+  { path: '/study', name: '时光小屋', key: 'study', icon: Timer },
+  { path: '/habits', name: '岁月循记', key: 'habits', icon: CalendarDays },
+  { path: '/wanxiang', name: '万象留痕', key: 'records', icon: BookOpen },
+  ...(localArchiveBuild ? [{ path: '/smart-entry', name: '智能拾录', key: 'smart-entry', icon: WandSparkles }] : []),
+]
+watch(theme, (value) => {
+  document.documentElement.dataset.theme = value
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'dark' ? '#1b1a22' : '#f7f6f2')
+  if (native) void import('@capacitor/core').then(({ SystemBars, SystemBarsStyle }) =>
+    SystemBars.setStyle({ style: value === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light })).catch(() => {})
+}, { immediate: true })
+watch(() => user.value?.id, (id) => {
+  navDrawer.value?.close()
+  invalidateReviews()
+  invalidatePages()
+  backupOpen.value = false
+  backupNotice.value = null
+  if (id) retryPhotoCleanup()
+  if (!id && route.name && !route.meta.public && !standaloneRoutes.has(route.name)) router.replace({ name: 'login' })
+  if (isWebAccount) {
+    isAdministrator.value = false
+    unreadMessages.value = 0
+    if (id) {
+      void checkAdministrator().catch(()=>{})
+      void refreshUnreadMessages().catch(()=>{})
+    }
+  }
+},{immediate:true})
+watch(() => route.fullPath, () => {
+  navDrawer.value?.close()
+  globalError.value = route.query.denied==='admin' ? '无权限访问' : ''
+},{immediate:true})
+watch([() => route.name, () => user.value?.id], async ([name, owner]) => {
+  const request = ++noticeRequest
+  if (name !== 'home' || !owner || demoMode) return
+  try {
+    const notice = await webBackupNotice()
+    if (request === noticeRequest) backupNotice.value = notice
+  } catch {}
+}, { immediate: true })
+
+async function dismissBackupWarning() {
+  try {
+    await dismissWebBackupNotice(backupNotice.value.day)
+    backupNotice.value = null
+  } catch { globalError.value = '暂时无法关闭备份提示。' }
+}
+
+function retryPhotoCleanup() {
+  if (!document.hidden) void flushPhotoCleanup().catch(() => {})
+}
+
+function dismissSplashAfterPageMount() {
+  if (route.name && route.name !== 'welcome') void hideNativeSplash()
+}
+watch(() => route.name, dismissSplashAfterPageMount, { flush: 'post' })
+
+onMounted(() => {
+  mounted = true
+  dismissSplashAfterPageMount()
+  window.addEventListener('storage', invalidateReviews)
+  if (nativeOS() === 'android') void import('@capacitor/app').then(async ({ App }) => {
+    const listener = await App.addListener('backButton', () => appBack.back(() => App.exitApp()))
+    if (mounted) stopNativeBack = () => listener.remove()
+    else await listener.remove()
+  }).catch(() => {})
+  stopProfileSync = startProfileSync()
+  stopTimer = useTimerStore(pinia).attach(router)
+  stopLocalMaintenance = startLocalArchiveMaintenance(message => { globalError.value = message })
+  retryPhotoCleanup()
+  window.addEventListener('online', retryPhotoCleanup)
+  document.addEventListener('visibilitychange', retryPhotoCleanup)
+  if (isWebAccount) inboxTimer=setInterval(()=>{ if(!document.hidden) void refreshUnreadMessages().catch(()=>{}) },60_000)
+  void Promise.all([import('./lib/notifications.js'),import('./lib/localReminderRuntime.js')]).then(([settings,runtime]) => {
+    if (!mounted) return
+    const stopSettings = settings.startNotificationSettings()
+    const stopRuntime = runtime.startLocalReminderRuntime()
+    const stopAlert = watch(runtime.localReminderAlert,value => { reminderAlert.value = value })
+    stopReminders = () => { stopSettings(); stopRuntime(); stopAlert() }
+  }).catch(()=>{})
+})
+onUnmounted(() => {
+  clearInterval(inboxTimer)
+  mounted = false
+  appBack.stop()
+  clearTimeout(exitHintTimer)
+  void stopNativeBack?.()
+  stopReminders?.()
+  window.removeEventListener('storage', invalidateReviews)
+  stopProfileSync?.()
+  stopLocalMaintenance?.()
+  stopTimer?.()
+  disposeAuth()
+  stopNativeLifecycle()
+  window.removeEventListener('online', retryPhotoCleanup)
+  document.removeEventListener('visibilitychange', retryPhotoCleanup)
+})
+
+async function toggleTheme() {
+  globalError.value = ''
+  try { await toggleProfileTheme() }
+  catch (cause) { globalError.value = demoMode ? '保存失败，请重试。' : `暂时无法保存主题。 ${cause.message}` }
+}
+provide('xingxuji-theme', { theme, toggleTheme })
+
+async function logout() {
+  globalError.value = ''
+  try {
+    await signOut()
+    if (!demoMode) await router.replace({ name: 'login' })
+  } catch {
+    globalError.value = '退出失败，请检查网络后重试。'
+  }
+}
+
+function showBackup() {
+  if (activeArchiveId.value) { void router.push({ name: 'archive-settings' }); return }
+  backupOpen.value = true
+}
+</script>
+
+<template>
+  <RouterView v-if="!route.name || standaloneRoutes.has(route.name)" />
+  <RouterView v-else-if="route.name === 'about' && !user" v-slot="{ Component }">
+    <component :is="Component" standalone />
+  </RouterView>
+  <div v-else-if="user" :key="user.id" class="app-layout">
+    <a class="skip-link" href="#main-content">跳转到正文</a>
+    <NavigationDrawer ref="navDrawer" :navigation="navigation" :settings-to="activeArchiveId ? '/settings' : '/profile#preferences'" :replace="native"
+      :storage-label="storageLabel" :show-logout="showLogout" :show-admin="isWebAccount && isAdministrator"
+      :show-inbox="isWebAccount" :unread-count="unreadMessages" @change="navOpen = $event" @logout="logout" />
+    <aside class="sidebar">
+      <RouterLink class="site-brand" to="/" aria-label="星序集首页">
+        <span class="brand-mark"><Orbit :size="23" :stroke-width="1.6" /></span>
+        <span><strong>星序集</strong><small>个人星空手账</small></span>
+      </RouterLink>
+      <nav aria-label="模块快捷导航" class="sidebar-links">
+        <RouterLink v-for="item in navigation" :key="item.key" :to="item.path" :replace="native" class="side-link"
+          :class="{ 'is-current': route.meta.section === item.key }" :aria-current="route.meta.section === item.key ? 'page' : undefined">
+          <component :is="item.icon" :size="19" :stroke-width="1.65" />
+          <span>{{ item.name }}</span>
+        </RouterLink>
+      </nav>
+      <div class="sidebar-bottom">
+        <Cloud :size="17" :stroke-width="1.6" />
+        <span>{{ storageLabel }}</span>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <TopNavigation :title="topbarTitle" :menu-open="navOpen" :show-back="showBack"
+        @menu="navDrawer.open()" @back="appBack.back()">
+          <button type="button" class="btn btn-quiet top-backup" aria-label="数据备份与归档" title="数据备份与归档" @click="showBackup">
+            <Download :size="17" :stroke-width="1.8" /><span>数据备份</span>
+          </button>
+          <button type="button" class="icon-btn" :aria-label="theme === 'dark' ? '切换浅色模式' : '切换深色模式'"
+            :title="theme === 'dark' ? '切换浅色模式' : '切换深色模式'" @click="toggleTheme">
+            <Sun v-if="theme === 'dark'" :size="19" /><Moon v-else :size="18" />
+          </button>
+          <span class="top-divider" aria-hidden="true"></span>
+          <component :is="route.name === 'home' ? RouterLink : 'span'" :to="route.name === 'home' ? '/profile' : undefined"
+            class="topbar-avatar" :title="demoMode ? '本地档案' : user.email"
+            :aria-label="route.name === 'home' ? `个人资料 · ${profileName}` : `当前账户 ${profileName}`">
+            <ProfileAvatar :name="profileName" :account-id="user.id" :url="profileAvatar" />
+          </component>
+      </TopNavigation>
+
+      <main id="main-content" class="content-wrap" tabindex="-1">
+        <p v-if="reminderAlert" class="status-success app-reminder" role="status">{{ reminderAlert }}</p>
+        <p v-if="globalError" class="status-error" role="alert">{{ globalError }}</p>
+        <div v-if="route.name === 'home' && backupNotice" class="panel flex flex-wrap items-center gap-2 p-3" role="status">
+          <span class="status-error">{{ backupNotice.day }} 的云端自动备份尚未成功。</span>
+          <button type="button" class="btn btn-quiet" @click="showBackup">查看备份</button>
+          <button type="button" class="btn btn-quiet" @click="dismissBackupWarning">关闭提示</button>
+        </div>
+        <RouterView v-if="route.name === 'archive-settings'" :key="activeArchiveId" />
+        <RouterView v-else v-slot="{ Component }">
+          <component :is="Component" :key="`${user.id}:${activeArchiveId}:${route.name === 'smart-entry-edit' ? '/smart-entry' : route.name === 'social' ? route.name : route.path}`" />
+        </RouterView>
+      </main>
+    </div>
+
+    <WebBackupDialog v-if="backupOpen" @close="backupOpen = false" />
+    <SyncConflictDialog v-if="currentSyncConflict" :key="currentSyncConflict.id" :decision="currentSyncConflict" />
+    <p v-if="exitHint" class="app-exit-hint panel" role="status">{{ exitHint }}</p>
+  </div>
+</template>
+
+<style scoped>
+.app-reminder { position: fixed; z-index: 6; bottom: calc(12px + var(--sx-safe-bottom)); right: calc(12px + var(--sx-safe-right));
+  max-width: min(360px,calc(100vw - 32px)); white-space:pre-line; background:var(--surface); border:1px solid var(--line); box-shadow:var(--shadow); }
+.topbar-avatar { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; flex: none; }
+.app-exit-hint { position: fixed; z-index: 8; inset-inline: 0; width: fit-content; max-width: 90%;
+  bottom: calc(22px + var(--sx-safe-bottom)); margin-inline: auto; padding: 9px 16px; }
+</style>

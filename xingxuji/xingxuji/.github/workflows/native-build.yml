@@ -1,0 +1,63 @@
+name: Native builds
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            os: ubuntu-latest
+          - platform: ios
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      VITE_CLOUD_SITE_URL: ${{ vars.VITE_CLOUD_SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node scripts/native-version.mjs
+      - run: npm run build
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - if: matrix.platform == 'android'
+        uses: android-actions/setup-android@v3
+      - if: matrix.platform == 'android'
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+      - run: npx cap sync ${{ matrix.platform }}
+      - if: matrix.platform == 'android'
+        run: bash gradlew assembleDebug
+        working-directory: android
+      - if: matrix.platform == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: xingxuji-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - if: matrix.platform == 'ios'
+        run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -derivedDataPath ios/build-native CODE_SIGNING_ALLOWED=NO build
+      - if: matrix.platform == 'ios'
+        run: ditto -c -k --keepParent ios/build-native/Build/Products/Debug-iphonesimulator/App.app xingxuji-ios-simulator.zip
+      - if: matrix.platform == 'ios'
+        uses: actions/upload-artifact@v4
+        with:
+          name: xingxuji-ios-simulator
+          path: xingxuji-ios-simulator.zip
+          if-no-files-found: error

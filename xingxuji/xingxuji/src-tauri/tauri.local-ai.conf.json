@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "windows": { "bundleVCRuntime": true },
+    "resources": {
+      "resources/llama/": "llama/"
+    }
+  }
+}
