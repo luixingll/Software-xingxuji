@@ -1,0 +1,9 @@
+# 打包产物
+*.apk
+*.zip
+
+# 依赖与构建目录
+node_modules/
+dist/
+build/
+.tauri/
