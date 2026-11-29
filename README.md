@@ -121,7 +121,7 @@ VITE_SUPABASE_ANON_KEY=<anon-key>
 VITE_APP_VERSION=1.0.0
 ```
 
-> `service_role key` 只存在于 Edge Function 环境变量，**永远不进前端**。
+> `service_role key` 只存在于 Edge Function 环境变量。
 
 ## 目录结构
 
@@ -157,7 +157,7 @@ supabase/
 
 1. **回收站** —— 软删除保留 30 天，删除 toast 支持 5 秒撤销；
 2. **zip 快照** —— `VACUUM INTO` 生成一致副本 + photos 目录 + meta.json（schema_version、条数、checksum）；
-3. **云同步** —— uuid 主键 + LWW 冲突合并 + 墓碑删除，图片**只同步缩略图**，原图永不上云。
+3. **云同步** —— uuid 主键 + LWW 冲突合并 + 墓碑删除，图片**只同步缩略图**，原图只在本地端储存。
 
 恢复三档：A 回收站恢复（默认）→ B 单条记录恢复（ATTACH 快照库按 uuid 插回）→ C 整库恢复（版本校验 → 自动生成 `pre_restore_` 快照 → 二次确认 → 逐表比对条数，不符回滚）。
 
