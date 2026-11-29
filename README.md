@@ -19,6 +19,8 @@
 ## 网页端
 -可登录/注册
 https://xingxuji.vercel.app/profile
+-备用
+https://xingxuji.pages.dev/login
 
 ## 这是什么
 
