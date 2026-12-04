@@ -1,187 +1,72 @@
-<div align="center">
-
 # 星序集
 
-一个把自己拆成「时间」和「内容」两个维度同时记录的个人生活站点
+星序集是一款独立开发的个人手账。用它管理待办、计时专注、记录习惯，也能记下读过的书、看过的电影、走过的地方和日常感受。安装版和电脑即开版可离线记录，云同步由你选择开启。
 
-![Vue](https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-6-646cff?logo=vite&logoColor=white)
-![TailwindCSS](https://img.shields.io/badge/TailwindCSS-4-06b6d4?logo=tailwindcss&logoColor=white)
-![Tauri](https://img.shields.io/badge/Tauri-2-24c8db?logo=tauri&logoColor=white)
-![Capacitor](https://img.shields.io/badge/Capacitor-7-119eff?logo=capacitor&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-Postgres-3fcf8e?logo=supabase&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-lightgrey)
+**网页版 1.2.5** · [打开主站](https://xingxuji.vercel.app/) · [打开备用站](https://xingxuji.pages.dev/)
 
-</div>
+## 选择版本
 
----
-
-## 网页端
--可登录/注册
-https://xingxuji.vercel.app/profile
--备用
-https://xingxuji.pages.dev/login
-
-## 这是什么
-
-星序集是一个**面向个人的生活记录与自我管理站点**。
-
-拆成两条线同时记录：
-
-- **时间线** —— 专注、习惯、待办、重要日；
-- **内容线** —— 读书、运动、观影、旅行、人情五类记录，加上日记与愿望。
-
-
-## 功能
-
-### 时光小屋 · 专注
-
-- 正计时 / 倒计时双模式，基于时间戳差值 + `requestAnimationFrame`，不用 `setInterval` 累减
-- 三态状态机 `idle → counting ⇄ paused`，运行态**只存内存**，刷新即回 idle
-- 离开页面弹确认框，中途暂停保留快照，返回顶部出现恢复条
-- 不足 60 秒不入库，超 90 分钟轻提示休息
-- 四格统计（今日 / 本周 / 本月 / 累计）+ 平滑趋势曲线
-
-### 岁月循记 · 规划
-
-- 日历支持年月快捷跳转，周起始固定周一，日期上显示完成进度
-- 待办任务与日历共用一张表、两个视图；按今天 / 未来 / 已结束分组
-- 习惯打卡支持打卡时间窗口，四态展示，统计连续天数与准时率
-- 重要日支持**阳历 + 农历**双口径，倒计时 / 正计时双模式，每年重复含三条边界容错
-
-### 万象留痕 · 记录
-
-五个子模块，一套统一的卡片、列表、详情与图片规范：
-
-| 子模块 | 内容 | 状态 |
-| --- | --- | --- |
-| 开卷拾思 | 阅读 | 在读 / 读完 / 搁置 |
-| 驰迹赴行 | 运动 | 次数、时长、里程、热量 |
-| 影里观心 | 观影 | 已看完 / 想看 |
-| 远途撷风 | 旅行 | 已去过 / 计划去，含分项花费与物品清单 |
-| 人间留味 | 饮食与人情 | 含好友录名册与生日同步 |
-
-### 其他
-
-- **朝夕簿**：日记，一天一篇，双视图，自动保存
-- **星愿罐**：愿望清单，无期限 / 定月份两种时间口径
-- **回望**：月报与年报，数据在 DB 侧聚合
-- **智能拾录**：本地小模型解析一段话，自动归档到对应模块，确认后入库
-- **微信提醒**：企业微信群机器人推送今日待办与习惯打卡，本地通知兜底
-
-## 技术栈
-
-| 层 | 选型 |
+| 版本 | 怎么用 |
 | --- | --- |
-| 前端框架 | Vue 3 + Vite |
-| 样式 | TailwindCSS |
-| 状态管理 | Pinia（按模块拆分 store） |
-| 图表 | Chart.js |
-| 云端后端 | Supabase（Postgres + Auth + Storage + RLS + Edge Functions） |
-| 本地库 | SQLite（桌面 `tauri-plugin-sql` / 移动 `@capacitor-community/sqlite`） |
-| 桌面壳 | Tauri 2 |
-| 移动壳 | Capacitor（Android / iOS） |
-| 农历换算 | lunar-javascript |
-| 定时任务 | pg_cron + pg_net → Edge Function |
+| 网页版 | 打开任一站点，用邮箱注册或登录。两个站点使用同一个云账号。 |
+| Android 本地版 | 下载 APK 后安装，首次启动可选择「先本地使用」。[查看 GitHub 发布记录](https://github.com/luixingll/Software-xingxuji/releases) |
+| 电脑本地即开版 | 从文件页下载原始 HTML，双击用浏览器打开。更换浏览器或设备前可先导出快照。[电脑即开版 HTML](./星序集-电脑本地即开版.html) |
 
-## 三种形态
+网页版现为 **1.2.5**。GitHub 当前公开的 Android 发布包为 **v1.1.6**，仓库源码与 HTML 请以各自的提交版本为准。
 
-| 形态 | 数据位置 | 登录 | 说明 |
-| --- | --- | --- | --- |
-| 网页端 | 云端 Supabase | 必须 | 浏览器直连，换设备即用 |
-| 桌面端 | 本地 SQLite | 可免登录 | 数据在 AppData，可整体拷走 |
-| 移动端 | 本地 SQLite | 可免登录 | Android APK / iOS 云端编译 |
+## 1.2.5 更新
 
-网页端静态包托管在腾讯 EdgeOne Pages，后端保留 Supabase。
+- **全局搜索**。点击页头放大镜，按关键词找待办、习惯、随笔、阅读等记录，支持按模块和年份筛选。网页版与 Tauri 支持 `Ctrl + K` 或 `⌘ + K`，用方向键选中结果，回车打开。下载和导出入口在设置中。
+- **每周回望**。进入「回望 → 周度」查看本周完成的待办、专注时长和习惯打卡天数。可选出最多三条想留住的记录，写下一件下周想做的事，并选日期转为待办。
 
-## 快速开始
+## 日常记录
 
-```bash
-# 克隆
-git clone https://github.com/luixingll/xingxuji.git
-cd xingxuji
-
-# 安装依赖
-npm install
-
-# 配置环境变量
-cp .env.example .env
-# 填入 SUPABASE_URL / SUPABASE_ANON_KEY
-
-# 启动开发环境
-npm run dev
-
-# 构建网页版
-npm run build
-
-# 桌面端 / 移动端
-npm run tauri dev
-npx cap sync && npx cap open android
-```
-
-`.env` 只需两项：
-
-```ini
-VITE_SUPABASE_URL=https://<project>.supabase.co
-VITE_SUPABASE_ANON_KEY=<anon-key>
-VITE_APP_VERSION=1.0.0
-```
-
-> `service_role key` 只存在于 Edge Function 环境变量。
-
-## 目录结构
-
-```
-src/
-├── views/            # 页面：home / study / habit / liuyin/* / diary / wishlist / report
-├── components/       # 通用组件（PhotoGrid、空态三态、灯箱、导航抽屉等）
-├── stores/           # Pinia：按模块拆分，计时器运行态不落盘
-├── services/         # 仓库层：本地 SQLite 与云端 Supabase 双实现
-├── utils/            # chinadate.js（农历唯一入口）、时长格式化、图片压缩
-├── config/           # author.js 等静态配置
-└── router/           # 路由与懒加载分包
-
-src-tauri/            # Tauri 2 桌面壳
-supabase/
-├── migrations/       # 表结构与 RLS，本地与云端同源
-└── functions/        # notify-dispatch、admin-* 等 Edge Function
-```
-
-## 设计原则
-
-这些约束贯穿整个项目，也是它和「通用记录 App」的区别所在：
-
-1. **本地优先**。数据先写本地，云同步是可选增强，离线可用、刷新可用。
-2. **口径单一**。图片规格、时长格式、日期时区、农历换算、禁用词，全站只有一处实现，各模块引用同一常量。
-3. **模块互不干扰**。每个模块独立表、独立路由、独立状态，一个模块的写入不污染另一个模块的缓存、队列与提醒。
-4. **正向文案**。不用「逾期 / 未完成 / 代办」这类负面措辞，统一用「待完成 / 已结束 / 待办任务」。
-5. **数据可回到过去**。回收站 30 天撤销 → 单条记录快照恢复 → 整库恢复带前置快照与条数校验。
+| 模块 | 功能 |
+| --- | --- |
+| 动态首页 | 今日概览、记录动态和专注趋势 |
+| 时光小屋 | 番茄钟、正计时、倒计时、待办和专注记录 |
+| 岁月循记 | 日历、习惯打卡和重要日记录 |
+| 万象留痕 | 阅读、运动、观影、旅行、情谊、好友录和随笔 |
+| 朝夕簿 · 星愿罐 | 日记、愿望与实现进度 |
+| 回望 | 周度、月度和年度报告 |
+| 智能拾录 | 支持的原生完整版可下载模型，在设备上整理文本，确认后存入对应模块 |
 
 ## 数据与备份
 
-三层防护：
+- 安装版默认使用本地档案。需要跨设备时，可登录并按档案开启云同步。关闭同步后，本机已有记录仍可使用。
+- 默认图片模式保留本机原图，云同步只传缩略图。自建部署可配置 ImageKit 图床，使用者无需另行注册 ImageKit 或填写密钥。
+- 可在「设置 → 数据备份与恢复」导出快照。新版普通 ZIP 保存记录和图片引用，迁移原图时要保留原设备照片或可读取的云端副本。
 
-1. **回收站** —— 软删除保留 30 天，删除 toast 支持 5 秒撤销；
-2. **zip 快照** —— `VACUUM INTO` 生成一致副本 + photos 目录 + meta.json（schema_version、条数、checksum）；
-3. **云同步** —— uuid 主键 + LWW 冲突合并 + 墓碑删除，图片**只同步缩略图**，原图只在本地端储存。
+## 从源码运行
 
-恢复三档：A 回收站恢复（默认）→ B 单条记录恢复（ATTACH 快照库按 uuid 插回）→ C 整库恢复（版本校验 → 自动生成 `pre_restore_` 快照 → 二次确认 → 逐表比对条数，不符回滚）。
+前端使用 Vue 3、Vite、Tailwind CSS 和 Pinia。原生平台使用 Capacitor 与 Tauri 2，网页账号和云端存储使用 Supabase。
 
+使用 Node.js 22。在 GitHub 克隆目录进入 `xingxuji/xingxuji`。如果使用单独的 1.2.5 源码 ZIP，则进入解压后包含 `package.json` 的目录。
 
-## 路线图
+```bash
+npm ci
+cp .env.example .env.local
+```
 
-**已明确不做**：Electron 及其他桌面套壳方案、社交功能、内容公开分发、对外展示年龄与出生年份。
+Windows PowerShell 用 `Copy-Item .env.example .env.local` 代替 `cp`。在 `.env.local` 填写 Supabase 项目地址、公开客户端密钥和站点地址。
 
-**待评估**：重要日纳入回望统计、好友生日全量同步、按用户配额、图片迁移至 Cloudflare R2、备份自动上传坚果云 WebDAV。
+```dotenv
+VITE_SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_REPLACE_ME
+VITE_CLOUD_SITE_URL=http://localhost:5173
+```
 
-## 已知限制
+```bash
+npm run dev
+npm run build
+```
 
-- Windows 未签名安装包会触发 SmartScreen 警告；macOS 需公证否则要右键打开
-- iOS 证书 1 年一续，断供后无法重装
-- 网页端不内置本地大模型，不做离线语音；智能拾录仅在移动端 / 桌面端可用
-- 云端免费额度有限，云端储存有限，推荐本地版记录。
+开发地址以终端为准，生产构建输出为 `dist/`。自建网页时启用 SPA 路由回退，配置 Supabase 邮箱登录及回调地址，并按所用源码版本应用数据库迁移。**1.2.5** 使用随同版源码提供的 `051_search_and_weekly_review.sql`。服务端密钥和 ImageKit 私钥通过 Supabase Edge Function Secrets 管理。
 
+[查看仓库部署说明](./星序集-部署说明.md) · [查看仓库数据层说明](./xingxuji/xingxuji/DATA_LAYER.md)
 
-## License
+## 反馈
 
-(./LICENSE) © luixingll
+反馈时请附上版本、平台、所在页面、复现步骤，以及预期和实际结果。截图前请遮住账号和私人记录。
+
+邮箱 `2847160659@qq.com` · 微信 `gang_chat`
