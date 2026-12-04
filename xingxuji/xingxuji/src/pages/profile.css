@@ -21,6 +21,8 @@
 .profile-option:has(input:checked) { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 .profile-section p, .profile-save-bar p, .profile-dialog p { margin: 0; overflow-wrap: anywhere; }
 .profile-section .profile-example { margin-top: .35rem; font-size: .82rem; }
+.profile-account-header { display: flex; align-items: center; justify-content: space-between; gap: var(--settings-field-gap); }
+.profile-account-header .profile-touch { min-height: 44px; min-width: 44px; }
 .profile-account-stats { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .profile-account-stats div { display: flex; align-items: baseline; gap: .4rem; }
 .profile-account-stats dd { font-weight: 650; }

@@ -1,0 +1,27 @@
+.record-dialog {
+  width: min(calc(100% - 1.5rem), 39rem);
+  max-width: none;
+  max-height: min(88dvh, 48rem);
+  margin: auto;
+  padding: clamp(1rem, 3vw, 1.65rem);
+  color: var(--text);
+  overflow: auto;
+}
+.record-dialog::backdrop { background: rgb(18 22 34 / 55%); }
+.record-form { display: grid; gap: 1rem; }
+.record-dialog-header, .record-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.record-dialog-header h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.4rem;
+  font-weight: 650;
+}
+.record-dialog-actions { justify-content: flex-end; }
+.record-dialog-close { padding: 0.4rem; }
+.record-action-button { display: grid; width: 2.75rem; min-height: 2.75rem; place-items: center; padding: 0; }
+.record-action-delete:hover { color: var(--danger); }

@@ -7,8 +7,8 @@ import { cloudAuthAvailable } from '../lib/supabase.js'
 import { notificationSettings as settings, notifyOwner, wechatAvailable, notifyError, notifyFeedback, notifyCloudPending,
   failedNotices, failureLogs, noticeLogs, localNoticeLogs, notifyBusy, notifyLoaded, changeNotificationSettings,
   performWechatAction, loadNotificationSettings } from '../lib/notifications.js'
-import { browserNoticeLogs, nativeReminderSchedule, localReminderError, requestLocalReminderPermission,
-  openExactReminderSettings, scheduleLocalReminderTest } from '../lib/localReminderRuntime.js'
+import { browserNoticeLogs, nativeReminderSchedule, localReminderError, localReminderPlanning, requestLocalReminderPermission,
+  scheduleLocalReminderTest } from '../lib/localReminderRuntime.js'
 
 const webhook = ref(''), dialog = ref(null), localPermission = ref('')
 const showFailures = ref(false)
@@ -34,29 +34,22 @@ async function setValue(key, event) {
 }
 
 async function authorizeLocal(openSettings = false) {
-  localPermission.value = openSettings ? '正在检查通知权限…' : ''
+  localPermission.value = ''
   try {
-    localPermission.value = await requestLocalReminderPermission({ openSettings }) ? '待办和习惯的系统通知已允许。'
-      : '请在系统或浏览器设置中允许星序集通知。'
-  } catch (error) { localPermission.value = error.message || '无法读取通知权限，请重试。' }
-}
-
-async function exactPermission() {
-  localPermission.value = '正在检查精确定时…'
-  try {
-    const state = await openExactReminderSettings()
-    localPermission.value = state.exact ? '系统已允许精确定时。' : '请在系统页面允许星序集设置闹钟和提醒。'
-  } catch (error) { localPermission.value = error.message || '当前设备无法打开精确定时设置。' }
+    const allowed = await requestLocalReminderPermission({ openSettings })
+    if (!allowed) localPermission.value = '请允许星序集发送通知。'
+    else if (openSettings && appStore.platform.mobileOS !== 'android') localPermission.value = '系统通知已允许。'
+  } catch (error) { localPermission.value = error.message || '无法打开通知设置，请重试。' }
 }
 
 async function testLocal() {
   localTesting.value = true
   localPermission.value = '正在发送测试通知…'
   try {
-    const { immediate, scheduled } = await scheduleLocalReminderTest()
-    localPermission.value = immediate
-      ? (scheduled ? '已发送即时测试。切到后台，约 10 秒后还会收到定时测试。' : '已发送即时测试，请查看通知栏。开启精确定时可再测后台提醒。')
-      : '测试已排程，请查看约 10 秒后的系统通知。'
+    const { scheduled, exact } = await scheduleLocalReminderTest()
+    if (!scheduled) localPermission.value = '测试未排程，请重试。'
+    else if (!exact) localPermission.value = '测试已排程。精确定时未授权，通知可能延后。'
+    else localPermission.value = '请切到后台，约 10 秒后查看测试通知。'
   } catch (error) { localPermission.value = error.message || '暂时无法安排测试通知。' }
   finally { localTesting.value = false }
 }
@@ -131,24 +124,30 @@ watch(notifyOwner,()=>{webhook.value='';localPermission.value='';showFailures.va
       <p class="muted">时间按北京时间计算。微信在默认提醒时间发送今日摘要。待办和习惯按各自设定的时间提醒，同一分钟的事项合并发送。</p>
     </section>
 
-    <section class="panel notify-card">
-      <h2>本地通知</h2>
+    <section class="panel notify-card" aria-labelledby="local-notification-title">
+      <h2 id="local-notification-title">本地通知</h2>
       <label class="notify-switch"><input type="checkbox" role="switch" :checked="settings.local_fallback" :disabled="notifyBusy || !notifyLoaded"
-        @change="setValue('local_fallback',$event)" /> 开启本地兜底</label>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn btn-quiet" @click="authorizeLocal(true)">允许系统通知</button>
-        <button v-if="appStore.platform.mobileOS==='android'" type="button" class="btn btn-quiet" @click="exactPermission">精确定时设置</button>
-        <button v-if="appStore.platform.native" type="button" class="btn btn-quiet" :disabled="localTesting" @click="testLocal">测试本地通知</button>
+        @change="setValue('local_fallback',$event)" /> 开启本地通知</label>
+      <div class="notify-local-actions">
+        <button type="button" class="btn btn-quiet" @click="authorizeLocal(true)">
+          {{ appStore.platform.mobileOS==='android' ? '通知设置' : '允许通知' }}
+        </button>
+        <button v-if="appStore.platform.native" type="button" class="btn btn-quiet" :disabled="localTesting || localReminderPlanning"
+          @click="testLocal">测试通知</button>
       </div>
       <p v-if="localPermission" class="muted" role="status">{{ localPermission }}</p>
-      <p v-if="localReminderError" class="muted" role="status">{{ localReminderError }}</p>
+      <p v-if="localReminderPlanning" class="muted" role="status">正在更新系统提醒…</p>
+      <p v-else-if="localReminderError" class="muted" role="status">{{ localReminderError }}</p>
       <template v-else-if="nativeReminderSchedule">
-        <p v-if="Number.isFinite(nativeReminderSchedule.nextToday)" class="muted tabular-nums">今天下一条本地提醒 {{ scheduleFormatter.format(nativeReminderSchedule.nextToday) }}</p>
-        <p v-else-if="Number.isFinite(nativeReminderSchedule.nextLater)" class="muted tabular-nums">今天没有待发送的本地提醒。下次提醒 {{ scheduleFormatter.format(nativeReminderSchedule.nextLater) }}</p>
-        <p v-if="nativeReminderSchedule.waiting" class="muted">有提醒已到时间，正在等待系统投递。</p>
-        <p v-if="!nativeReminderSchedule.count" class="muted">今天和明天暂无待发送提醒。请确认有待完成的待办或还没打卡的习惯。</p>
-        <p v-if="!nativeReminderSchedule.exact" class="muted">精确定时未获授权，Android 可能延后提醒。</p>
+        <p class="muted tabular-nums">{{ Number.isFinite(nativeReminderSchedule.next)
+          ? '下次本地提醒 ' + scheduleFormatter.format(nativeReminderSchedule.next)
+          : nativeReminderSchedule.waiting ? '正在等待系统投递。' : '暂无待发的本地提醒。' }}</p>
+        <p v-if="nativeReminderSchedule.canPopup === false" class="muted">请在「通知设置」中允许悬浮通知。</p>
+        <p v-else-if="!nativeReminderSchedule.exact" class="muted">请在「通知设置」中允许精确定时，避免提醒延后。</p>
       </template>
+      <small v-if="appStore.platform.mobileOS==='android'" class="muted notify-local-help">
+        开启本地通知后，请在最近任务中锁定星序集，避免清理后台时中断提醒。
+      </small>
     </section>
 
     <section id="notify-history" ref="history" class="panel notify-card">
@@ -191,6 +190,8 @@ watch(notifyOwner,()=>{webhook.value='';localPermission.value='';showFailures.va
 .notify-off h2,.notify-walkthrough { color: var(--muted); }
 .notify-bind,.notify-grid { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; }
 .notify-bind { grid-template-columns: minmax(0,1fr) auto; align-items:end; }
+.notify-local-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr)); gap:10px; }
+.notify-local-help { font-size:.8rem; line-height:1.6; }
 .notify-history { display:grid; gap: 8px; }
 .notify-history li { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 .notify-history li > div:last-child { display:flex; flex-direction:column; align-items:flex-end; }

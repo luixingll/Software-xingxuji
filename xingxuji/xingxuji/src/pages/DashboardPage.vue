@@ -6,7 +6,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import ChartPanel from '../components/LazyChartPanel.js'
 import HomeGreeting from '../components/profile/HomeGreeting.vue'
-import { dashboardSummary, RECORD_PAGE_SIZE, subscribeEntries } from '../repository/index.ts'
+import { activeArchiveId, cloudUser, dashboardActivity, dashboardSummary, subscribeEntries } from '../repository/index.ts'
+import { readDashboardSnapshot, writeDashboardSnapshot } from '../lib/dashboardCache.js'
+import { invalidatePages } from '../lib/pageCache.js'
 import { localDate, RECORD_TIME_ZONE } from '../lib/dates'
 import { birthdayDismissalKey, matchesBirthday } from '../lib/profile.js'
 import { accountProfile, formatAccountDuration, profileName } from '../repository/index.ts'
@@ -18,8 +20,9 @@ const now = ref(new Date())
 const summary = ref(null)
 const error = ref('')
 const pending = ref(true)
-const activityPage = ref(1)
-const activityPages = computed(() => Math.max(1, Math.ceil((summary.value?.recentTotal ?? 0) / RECORD_PAGE_SIZE)))
+const cachedAt = ref(0)
+const scope = computed(() => activeArchiveId.value ? JSON.stringify(['archive', activeArchiveId.value, cloudUser.value?.id ?? '']) :
+  user.value?.id ? JSON.stringify(['account', user.value.id]) : '')
 let loadVersion = 0
 let unsubscribe
 let stopClock
@@ -56,18 +59,23 @@ const shortcuts = [
   { path: '/habits', name: '岁月循记', note: '习惯打卡 · 重要日记录', icon: CalendarDays, theme: 'sage' },
   { path: '/wanxiang', name: '万象留痕', note: '阅读·运动·观影·旅行·情谊', icon: BookOpen, theme: 'oat' },
 ]
+const [studyShortcut, habitsShortcut, recordsShortcut] = shortcuts
 const activity = {
-  focus: { icon: Timer, type: '专注', path: '/study', theme: 'violet' },
-  task: { icon: Check, type: '待办任务', path: '/study', theme: 'violet' },
-  habit: { icon: CalendarDays, type: '习惯', path: '/habits', theme: 'sage' },
-  checkin: { icon: Check, type: '习惯打卡', path: '/habits', theme: 'sage' },
-  countdown: { icon: Hourglass, type: '重要日', path: '/habits', theme: 'oat' },
-  book: { icon: BookOpen, type: '阅读', path: '/wanxiang/book', theme: 'oat' },
-  exercise: { icon: Footprints, type: '运动', path: '/wanxiang/exercise', theme: 'sage' },
-  movie: { icon: Film, type: '观影', path: '/wanxiang/movie', theme: 'violet' },
-  trip: { icon: MapPin, type: '旅行', path: '/wanxiang/trip', theme: 'oat' },
-  social: { icon: UsersRound, type: '人间留味', path: '/wanxiang/social', theme: 'sage' },
-  essay: { icon: Feather, type: '随笔', path: '/wanxiang/essay', theme: 'sage' },
+  focus: { icon: Timer, type: '专注', path: studyShortcut.path, theme: studyShortcut.theme },
+  task: { icon: Clock3, type: '待办任务', path: studyShortcut.path, theme: studyShortcut.theme },
+  habit: { icon: CalendarDays, type: '习惯', path: habitsShortcut.path, theme: habitsShortcut.theme },
+  checkin: { icon: Check, type: '习惯打卡', path: habitsShortcut.path, theme: habitsShortcut.theme },
+  countdown: { icon: Hourglass, type: '重要日', path: habitsShortcut.path, theme: habitsShortcut.theme },
+  book: { icon: BookOpen, type: '阅读', path: '/wanxiang/book', theme: recordsShortcut.theme },
+  exercise: { icon: Footprints, type: '运动', path: '/wanxiang/exercise', theme: recordsShortcut.theme },
+  movie: { icon: Film, type: '观影', path: '/wanxiang/movie', theme: recordsShortcut.theme },
+  trip: { icon: MapPin, type: '旅行', path: '/wanxiang/trip', theme: recordsShortcut.theme },
+  social: { icon: UsersRound, type: '人间留味', path: '/wanxiang/social', theme: recordsShortcut.theme },
+  essay: { icon: Feather, type: '随笔', path: '/wanxiang/essay', theme: recordsShortcut.theme },
+}
+function activityIcon(entry) {
+  if (entry.kind === 'task' && ['done','completed'].includes(entry.status)) return Check
+  return activity[entry.kind].icon
 }
 const metrics = computed(() => {
   const data = summary.value
@@ -87,37 +95,61 @@ function relativeDate(timestamp) {
   return timeFormat.format(new Date(timestamp))
 }
 
-async function loadNext(number) { const summary = await dashboardSummary(number); return { rows: summary.recent } }
+async function loadNext(number) { return { rows: await dashboardActivity(number) } }
+function retryLoad() { invalidatePages('home'); return load() }
+
+function activityTarget(entry) {
+  if (['book','movie','exercise','trip'].includes(entry.kind)) return { name:'record-photo-detail', params:{ kind:entry.kind, id:entry.id } }
+  if (['social','essay'].includes(entry.kind)) return { name:entry.kind, params:{ id:entry.id } }
+  if (entry.kind === 'task') return { name:'study', query:{ task:entry.id } }
+  return activity[entry.kind].path
+}
 
 async function load() {
   if (document.hidden) return
   const version = ++loadVersion
   now.value = new Date()
+  const owner = scope.value, day = today.value
+  if (!owner) return
   error.value = ''
   if (!summary.value) pending.value = true
   try {
-    const result = await dashboardSummary(activityPage.value)
-    if (version !== loadVersion) return
+    const result = await dashboardSummary(1)
+    if (version !== loadVersion || scope.value !== owner || today.value !== day) return
     summary.value = result
-    if (activityPage.value > activityPages.value) activityPage.value = 1
+    cachedAt.value = 0
+    writeDashboardSnapshot(owner, day, result)
   } catch {
-    if (version === loadVersion) error.value = '暂时无法读取概览，请检查网络后重试。'
+    if (version === loadVersion) {
+      cachedAt.value = summary.value?.fetchedAt || cachedAt.value
+      error.value = summary.value ? '概览暂未更新。' : '暂时无法读取概览，请重试。'
+    }
   } finally {
     if (version === loadVersion) pending.value = false
   }
 }
-watch(activityPage, load)
+watch([scope,today], ([owner,day]) => {
+  loadVersion++
+  const cached = readDashboardSnapshot(owner, day)
+  summary.value = cached?.summary ?? null
+  cachedAt.value = cached?.savedAt ?? 0
+  error.value = ''
+  pending.value = !cached
+}, { immediate:true, flush:'sync' })
+watch(scope, load)
 watch(() => user.value?.id, readDismissal, { immediate: true })
 onMounted(() => {
   stopClock = startTaskClock(() => { now.value = new Date(); void load() })
   unsubscribe = subscribeEntries(load, { visibility: false })
   window.addEventListener('storage', syncDismissal)
+  window.addEventListener('online', retryLoad)
 })
 onBeforeUnmount(() => {
   loadVersion++
   stopClock?.()
   unsubscribe?.()
   window.removeEventListener('storage', syncDismissal)
+  window.removeEventListener('online', retryLoad)
 })
 </script>
 
@@ -127,9 +159,10 @@ onBeforeUnmount(() => {
     <p v-if="birthdayNotice" class="muted" role="status">{{ birthdayNotice }}</p>
 
     <div v-if="error" class="dashboard-error">
-      <p class="status-error" role="alert">{{ error }}</p>
-      <button type="button" class="btn btn-quiet" @click="load">重新加载</button>
+      <p class="status-error" role="alert">{{ error }}<template v-if="cachedAt"> 显示今天 {{ timeFormat.format(cachedAt) }} 的数据。</template></p>
+      <button type="button" class="btn btn-quiet" @click="retryLoad">重新加载</button>
     </div>
+    <p v-else-if="cachedAt" class="muted" role="status">显示今天 {{ timeFormat.format(cachedAt) }} 的数据，正在更新…</p>
 
     <section class="dashboard-section" aria-labelledby="overview-heading">
       <div class="section-title"><h2 id="overview-heading">今日概览</h2><span class="section-date">{{ dateText }}</span></div>
@@ -174,8 +207,8 @@ onBeforeUnmount(() => {
               <span class="palette-icon sage"><NotebookPen :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
               <span class="activity-copy"><strong>写了一篇日记</strong></span>
             </div>
-            <RouterLink v-else :to="entry.kind==='essay' ? {name:'essay',params:{id:entry.id}} : activity[entry.kind].path" class="activity-item">
-              <span class="palette-icon" :class="activity[entry.kind].theme"><component :is="activity[entry.kind].icon" :size="16" :stroke-width="1.7" /></span>
+            <RouterLink v-else :to="activityTarget(entry)" class="activity-item">
+              <span class="palette-icon" :class="activity[entry.kind].theme"><component :is="activityIcon(entry)" :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
               <span class="activity-copy"><strong>{{ entry.title }}</strong><small class="tabular-nums">{{ activity[entry.kind].type }}{{ entry.duration_sec ? ` · ${formatAccountDuration(entry.duration_sec)}` : '' }}</small></span>
               <time :datetime="entry.created_at">{{ relativeDate(entry.created_at) }}</time>
             </RouterLink>

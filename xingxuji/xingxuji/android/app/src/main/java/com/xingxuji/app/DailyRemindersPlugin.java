@@ -1,12 +1,14 @@
 package com.xingxuji.app;
 
 import android.Manifest;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -27,8 +29,12 @@ public final class DailyRemindersPlugin extends Plugin {
     private static final String BLOCKED = "请打开系统通知设置中的「待办和习惯提醒」类别。";
 
     @Override public void load() {
-        DailyReminderReceiver.clearLegacy(getContext());
-        DailyReminderReceiver.restoreFuture(getContext(), false);
+        try { DailyReminderReceiver.restore(getContext()); }
+        catch (RuntimeException error) { android.util.Log.w("XingxujiReminders", "Could not restore the reminder schedule", error); }
+    }
+
+    @Override protected void handleOnResume() {
+        DailyReminderService.sync(getContext(), true);
     }
 
     private boolean allowed() {
@@ -43,7 +49,9 @@ public final class DailyRemindersPlugin extends Plugin {
     private JSObject status(boolean opened) {
         JSObject state = new JSObject();
         state.put("allowed", allowed());
-        state.put("channelEnabled", DailyReminderReceiver.channelEnabled(getContext()));
+        int importance = DailyReminderReceiver.channelImportance(getContext());
+        state.put("channelEnabled", importance != NotificationManager.IMPORTANCE_NONE);
+        state.put("canPopup", importance >= NotificationManager.IMPORTANCE_HIGH);
         state.put("exact", DailyReminderReceiver.exact(getContext()));
         state.put("opened", opened);
         return state;
@@ -59,19 +67,8 @@ public final class DailyRemindersPlugin extends Plugin {
                 }
             }
             if (Boolean.TRUE.equals(call.getBoolean("openSettings", false))) {
-                if (!allowed()) {
-                    Intent settings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                        ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName())
-                        : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri());
-                    open(call, settings);
-                    return;
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !DailyReminderReceiver.channelEnabled(getContext())) {
-                    open(call, new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName())
-                        .putExtra(Settings.EXTRA_CHANNEL_ID, DailyReminderReceiver.CHANNEL));
-                    return;
-                }
+                open(call, notificationSettingsIntent());
+                return;
             }
             call.resolve(status(false));
         } catch (RuntimeException failure) { fail(call, failure); }
@@ -79,11 +76,18 @@ public final class DailyRemindersPlugin extends Plugin {
 
     @PermissionCallback private void permissionResult(PluginCall call) { status(call); }
 
-    @PluginMethod public void openExactSettings(PluginCall call) {
-        try {
-            if (DailyReminderReceiver.exact(getContext())) call.resolve(status(false));
-            else open(call, new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri()));
-        } catch (RuntimeException failure) { fail(call, failure); }
+    private Intent notificationSettingsIntent() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
+            return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri());
+        String packageName = getContext().getPackageName();
+        if (!allowed())
+            return new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName);
+        if (DailyReminderReceiver.channelImportance(getContext()) >= NotificationManager.IMPORTANCE_HIGH
+                && !DailyReminderReceiver.exact(getContext()))
+            return new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri());
+        return new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, DailyReminderReceiver.CHANNEL);
     }
 
     private Uri packageUri() { return Uri.parse("package:" + getContext().getPackageName()); }
@@ -99,45 +103,33 @@ public final class DailyRemindersPlugin extends Plugin {
         if (!canNotify(call)) return;
         try {
             Context context = getContext();
-            DailyReminderReceiver.postTest(context);
-            boolean scheduled = false;
-            if (DailyReminderReceiver.exact(context)) {
-                JSONObject item = new JSONObject()
-                    .put("id", DailyReminderReceiver.TEST_ID)
-                    .put("at", System.currentTimeMillis() + 10_000)
-                    .put("title", TITLE)
-                    .put("body", "后台定时测试。Android 已触发提醒。");
-                scheduled = DailyReminderReceiver.schedule(context, item);
-                if (!scheduled) DailyReminderReceiver.cancel(context, DailyReminderReceiver.TEST_ID);
-            }
-            call.resolve(new JSObject().put("scheduled", scheduled));
+            JSONObject item = new JSONObject()
+                .put("id", DailyReminderReceiver.TEST_ID)
+                .put("at", System.currentTimeMillis() + 10_000)
+                .put("title", TITLE)
+                .put("body", "后台定时测试。Android 已触发提醒。");
+            boolean exact = DailyReminderReceiver.scheduleTest(context, item);
+            DailyReminderService.sync(context, true);
+            call.resolve(new JSObject().put("scheduled", true).put("exact", exact));
         } catch (JSONException | RuntimeException failure) { fail(call, failure); }
     }
 
-    @PluginMethod public void list(PluginCall call) {
-        try {
-            call.resolve(new JSObject().put("notifications", DailyReminderReceiver.entries(getContext(),
-                Boolean.TRUE.equals(call.getBoolean("sent", false)))));
-        } catch (RuntimeException failure) { fail(call, failure); }
+    @PluginMethod public void snapshot(PluginCall call) {
+        try { call.resolve(JSObject.fromJSONObject(DailyReminderReceiver.snapshot(getContext()))); }
+        catch (JSONException | RuntimeException failure) { fail(call, failure); }
     }
 
-    @PluginMethod public void schedule(PluginCall call) {
-        if (!canNotify(call)) return;
+    @PluginMethod public void replace(PluginCall call) {
         try {
             JSONArray items = call.getArray("notifications");
-            boolean precise = true;
-            for (int i = 0; i < items.length(); i++) {
-                if (!DailyReminderReceiver.schedule(getContext(), items.getJSONObject(i))) precise = false;
+            int expected = call.getInt("revision", -1);
+            if (items == null || items.length() > 180) throw new JSONException("Invalid reminder plan");
+            JSONObject result = DailyReminderReceiver.replace(getContext(), expected, items);
+            if (!result.optBoolean("stale")) {
+                boolean visible = getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+                DailyReminderService.sync(getContext(), visible);
             }
-            call.resolve(new JSObject().put("exact", precise));
-        } catch (JSONException | RuntimeException failure) { fail(call, failure); }
-    }
-
-    @PluginMethod public void cancel(PluginCall call) {
-        try {
-            JSONArray items = call.getArray("notifications");
-            for (int i = 0; i < items.length(); i++) DailyReminderReceiver.cancel(getContext(), items.getJSONObject(i).getInt("id"));
-            call.resolve();
+            call.resolve(JSObject.fromJSONObject(result));
         } catch (JSONException | RuntimeException failure) { fail(call, failure); }
     }
 

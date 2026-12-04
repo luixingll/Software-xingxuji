@@ -1,5 +1,6 @@
-import { BookOpen, Dumbbell, Feather, Film, Map, UsersRound } from 'lucide-vue-next'
+import { BookOpen, Clapperboard, Dumbbell, Feather, Map, UsersRound } from 'lucide-vue-next'
 import { recordStatuses } from '../../lib/wanxiang.js'
+import './recordTheme.css'
 
 export const recordKinds = {
   book: {
@@ -25,7 +26,7 @@ export const recordKinds = {
   movie: {
     name: '影里观心',
     label: '观影',
-    icon: Film,
+    icon: Clapperboard,
     description: '收藏看过的影片和散场后的心情。',
     titleLabel: '影片名',
     titlePlaceholder: '例如《海街日记》',

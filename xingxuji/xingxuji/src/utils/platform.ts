@@ -5,5 +5,6 @@ const native = !desktop && Capacitor.isNativePlatform()
 
 export const isDesktop = () => desktop
 export const isNativeApp = () => native
-export const isWeb = () => !desktop && !native
+export const isNativePlatform = () => desktop || native
+export const isWeb = () => !isNativePlatform()
 export const nativeOS = () => native ? Capacitor.getPlatform() : ''

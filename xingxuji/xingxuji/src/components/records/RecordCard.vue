@@ -1,4 +1,5 @@
 <script setup>
+import './recordDialog.css'
 import { displayDate } from '../../utils/chinadate.js'
 import { computed } from 'vue'
 import { Archive, ArchiveRestore, CalendarDays, Pencil, Star, Trash2 } from 'lucide-vue-next'
@@ -7,6 +8,7 @@ import { recordStatus, recordStatuses, sameArtwork, travelExpenseTypes, travelTo
 import { formatDuration } from '../../utils/format.js'
 import { useRecordPhotos } from './useRecordPhotos.js'
 import PhotoGrid from './PhotoGrid.vue'
+import RecordArtwork from './RecordArtwork.vue'
 
 const props = defineProps({
   kind: { type: String, required: true },
@@ -20,11 +22,20 @@ const item = computed(() => recordKinds[props.kind])
 const payload = computed(() => props.entry.payload ?? {})
 const status = computed(()=>recordStatus(props.kind,props.entry.status))
 const labels = computed(()=>recordStatuses[props.kind])
-const showsPhotos = computed(()=>props.kind==='trip'||(props.kind==='movie'&&status.value==='watched'))
 const progress = computed(()=>Math.min(100,Math.max(0,Number(payload.value.progress)||0)))
-const { photoView, images, refreshExpiredPhoto } = useRecordPhotos(()=>props.entry,true)
-const artwork = computed(()=>images.value.find(photo=>photo.path && sameArtwork(photo,payload.value.artwork_file)))
-const gallery = computed(()=>images.value.filter(photo=>!sameArtwork(photo,payload.value.artwork_file)))
+const { photoView, images, refreshExpiredPhoto } = useRecordPhotos(()=>props.entry,true,()=>props.detail)
+const hasArtwork = computed(()=>props.kind === 'book' || props.kind === 'movie')
+const artworkLabel = computed(()=>props.kind === 'movie' ? '影片海报' : '图书封面')
+const artwork = computed(() => {
+  if (!hasArtwork.value) return null
+  const managed = images.value.find(photo=>sameArtwork(photo,payload.value.artwork_file))
+  if (managed) return managed
+  const url = props.kind === 'movie' ? props.entry.poster_url ?? payload.value.poster_url
+    : props.entry.cover_url ?? payload.value.cover_url
+  return url ? { url } : null
+})
+const gallery = computed(() => images.value.filter(photo=>!hasArtwork.value
+  || (!sameArtwork(photo,payload.value.artwork_file) && (photo.path || photo.url !== artwork.value?.url))))
 const planned = computed(()=>status.value==='planned')
 const wanted = computed(()=>status.value==='wishlist')
 const dates = computed(()=>wanted.value ? payload.value.plan_date : props.entry.record_date)
@@ -34,11 +45,8 @@ const money = new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'})
 <template>
   <article ref="photoView" class="record-card panel overflow-hidden" :class="`card-${kind}`">
     <div class="record-heading">
-      <div v-if="kind === 'book' || kind === 'movie'" class="record-cover" :class="{'movie-poster':kind==='movie'}">
-        <component :is="item.icon" :size="25" aria-hidden="true" />
-        <img v-if="artwork?.url" :src="artwork.url" alt="" loading="lazy" decoding="async"
-          @error="$event.target.hidden=true;refreshExpiredPhoto(artwork)" @load="$event.target.hidden=false" />
-      </div>
+      <RecordArtwork v-if="hasArtwork && !detail" class="record-card-interactive" :class="{ 'book-cover':kind==='book' }"
+        :photo="artwork" :label="artworkLabel" :icon="item.icon" @image-error="refreshExpiredPhoto" />
       <div class="record-title">
         <div class="record-title-row">
           <component :is="detail ? 'h2' : 'h3'">
@@ -64,15 +72,15 @@ const money = new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'})
         </p>
       </div>
       <div class="record-actions record-card-interactive">
-        <button type="button" class="btn btn-quiet icon-button" :aria-label="`编辑 ${entry.title}`" title="编辑" :disabled="busy" @click="$emit('edit')">
+        <button type="button" class="btn btn-quiet record-action-button" :aria-label="`编辑 ${entry.title}`" title="编辑" :disabled="busy" @click="$emit('edit')">
           <Pencil :size="16" aria-hidden="true" />
         </button>
-        <button type="button" class="btn btn-quiet icon-button" :aria-label="`${entry.is_archived ? '恢复' : '归档'} ${entry.title}`"
+        <button type="button" class="btn btn-quiet record-action-button" :aria-label="`${entry.is_archived ? '恢复' : '归档'} ${entry.title}`"
           :title="entry.is_archived ? '恢复' : '归档'" :disabled="busy" @click="$emit('archive')">
           <ArchiveRestore v-if="entry.is_archived" :size="16" aria-hidden="true" />
           <Archive v-else :size="16" aria-hidden="true" />
         </button>
-        <button type="button" class="btn btn-quiet icon-button delete-button" :aria-label="`删除 ${entry.title}`" title="删除" :disabled="busy" @click="$emit('delete')">
+        <button type="button" class="btn btn-quiet record-action-button record-action-delete" :aria-label="`删除 ${entry.title}`" title="删除" :disabled="busy" @click="$emit('delete')">
           <Trash2 :size="16" aria-hidden="true" />
         </button>
       </div>
@@ -83,6 +91,8 @@ const money = new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'})
       <div v-if="payload.publisher"><dt>出版社</dt><dd>{{ payload.publisher }}</dd></div>
       <div v-if="Array.isArray(payload.actors) && payload.actors.length"><dt>演员</dt><dd>{{ payload.actors.join('、') }}</dd></div>
     </dl>
+    <RecordArtwork v-if="hasArtwork && detail" class="record-artwork-detail" :photo="artwork" :label="artworkLabel" detail
+      :icon="item.icon" @image-error="refreshExpiredPhoto" />
     <div v-if="kind === 'book'" class="record-progress">
       <progress :value="progress" max="100" aria-label="阅读进度"></progress>
       <span class="muted">{{ progress }}%</span>
@@ -123,7 +133,7 @@ const money = new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'})
         <li v-for="(row,index) in payload.packing_list" :key="index">{{ row.checked?'✓':'○' }} {{ row.name }}</li>
       </ul>
     </section>
-    <PhotoGrid v-if="showsPhotos && gallery.length" class="record-card-interactive" :images="gallery" :max="detail ? Infinity : 3"
+    <PhotoGrid v-if="gallery.length" class="record-card-interactive" :images="gallery" :preview="!detail" :cols-desktop="kind === 'trip' ? 4 : 3" :max="Infinity"
       @image-error="refreshExpiredPhoto" />
     <div v-if="detail && entry.tags?.length" class="record-footer">
       <ul v-if="entry.tags?.length" class="tag-list" aria-label="标签">
@@ -164,22 +174,9 @@ const money = new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'})
 }
 .record-title p { margin: 0.3rem 0 0; font-size: 0.85rem; overflow-wrap: anywhere; }
 .record-date { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-.record-cover {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 3.25rem;
-  aspect-ratio: 0.75;
-  border-radius: 0.5rem;
-  color: var(--accent);
-  background: var(--accent-soft);
-  overflow: hidden;
-}
-.record-cover img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
-.movie-poster { flex: 0 0 auto; width: clamp(3.65rem, 16%, 7rem); aspect-ratio: 2 / 3; }
+.book-cover { --record-artwork-width: 3.25rem; }
+.record-artwork-detail { --record-artwork-width: min(100%, 12rem); }
 .record-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 0.15rem; margin-left: auto; }
-.icon-button { display: grid; width: 2.75rem; min-height: 2.75rem; place-items: center; padding: 0; }
-.delete-button:hover { color: var(--danger); }
 .archived-tag { color: var(--muted); background: var(--surface-alt); }
 .record-progress { display: flex; align-items: center; gap: 0.65rem; font-size: 0.83rem; }
 .record-progress progress {

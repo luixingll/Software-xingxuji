@@ -1,15 +1,16 @@
 import { PAGE_SIZE } from '../../lib/paging.js'
-import { readonly, shallowRef } from 'vue'
 import { appStore } from '../../stores/appStore.js'
 import { notifyChanged } from '../../lib/recordChanges.js'
+import { imageKitPhotoId } from '../../lib/imageKitIdentity.js'
 import { publishTabEvent, startTabEvents } from '../../lib/tabEvents.js'
 import { entryKinds, entryTables, modules, isModule, tableColumns, uuidPattern,
   type Change, type Entity, type ModuleName, type RecordRepository, type StoredRow } from '../types'
 import { memoryDatabase, openArchiveDb } from './db'
 import { parseRow, purgedRecord, purgedRecordData, sqlValue, stamp, toEntity, toStored } from './model'
 
-const active = shallowRef('')
-export const activeArchiveId = readonly(active)
+import { active } from './activeArchive'
+
+export { activeArchiveId } from './activeArchive'
 export const entriesKey = 'xingxuji-demo-entries-v1'
 export const diariesKey = 'xingxuji:diary-v1'
 export const wishesKey = 'xingxuji:wishlist-v1'
@@ -37,6 +38,54 @@ export function archiveChanged(table?: ModuleName) {
   notifyChanged(table ? entryKinds[table] ?? table : undefined)
   window.dispatchEvent(new CustomEvent('xingxuji:archive'))
 }
+
+const changesAndroidReminders = (table: ModuleName) =>
+  appStore.platform.mobileOS === 'android' && ['tasks', 'habit', 'habit_checkins'].includes(table)
+
+async function refreshAfterReminderWrite(changed: boolean) {
+  if (!changed) return
+  const { flushAndroidReminderPlan } = await import('../../lib/localReminderRuntime.js')
+  await flushAndroidReminderPlan()
+}
+
+export async function attachImageKitMetadata(job,asset) {
+  const { scope:profile,kind,recordId,path } = job
+  const { photoTables } = await import('./photoFiles')
+  const table = photoTables[kind]
+  if (!table || !uuidPattern.test(recordId) || !uuidPattern.test(profile)) return
+  return runLocalWrite(async () => {
+    if (profile !== active.value) throw new Error('当前档案已切换。')
+    const db = await openArchiveDb()
+    const [row] = await db.select<StoredRow>(`SELECT * FROM ${table} WHERE profile_id=? AND uuid=? AND deleted_at IS NULL`,
+      [profile,recordId])
+    if (!row) return
+    const data = parseRow(row)
+    const source = job.source?.path ?? path
+    let caption = ''
+    const artwork = Boolean(data.payload?.artwork_file && data.payload.artwork_file === source.split('/').at(-1))
+    if (kind === 'wish-cover') {
+      if (![source,path].includes(data.cover_path)) return
+      data.cover_path = path
+      data.cover_url = asset.url
+      data.cover_file_id = asset.fileId
+    } else {
+      const field = kind === 'wish-log' ? 'image_urls' : 'images'
+      const photo = (data[field] ?? data.payload?.images)?.find(photo=>[source,path].includes(photo?.path))
+      if (!photo) return
+      caption = photo.caption ?? ''
+      Object.assign(photo,{ path,url:asset.url,fileId:asset.fileId })
+      if (artwork) data.payload.artwork_file = path.split('/').at(-1)
+    }
+    const encoded = JSON.stringify(data)
+    await db.execute(`UPDATE ${table} SET data=? WHERE profile_id=? AND uuid=? AND deleted_at IS NULL`,[encoded,profile,recordId])
+    if (profile === active.value) {
+      const cached = cache.get(table)?.find(record=>record.uuid === recordId && record.profile_id === profile)
+      if (cached) cached.data = encoded
+      archiveChanged(table)
+    }
+    return { caption,artwork }
+  })
+}
 export const notifyMutation = () => {
   if (active.value) publishTabEvent('archive', active.value)
   window.dispatchEvent(new CustomEvent('xingxuji:archive-mutation'))
@@ -60,6 +109,33 @@ export async function reloadLocalArchive(profile = active.value) {
       `SELECT ${tableColumns(table).join(',')} FROM ${table} WHERE profile_id=? AND deleted_at IS NULL`, [profile])] as const))
   cache.clear()
   for (const [table, rows] of data) cache.set(table, rows)
+}
+
+export async function reloadLocalProfile(profile = active.value) {
+  const db = await openArchiveDb()
+  const rows = await db.select<StoredRow>(`SELECT ${tableColumns('profiles').join(',')} FROM profiles WHERE profile_id=? AND deleted_at IS NULL`, [profile])
+  if (profile === active.value) cache.set('profiles', rows)
+}
+
+export async function migrateLegacyProfileAvatar(profile: string) {
+  return runLocalWrite(async () => {
+    assertArchive(profile)
+    const db = await openArchiveDb()
+    const [row] = await db.select<StoredRow>('SELECT * FROM profiles WHERE uuid=?',[profile])
+    if (!row) return
+    const fields = parseRow(row)
+    if (!/^data:/.test(fields.avatar_url ?? '') && !fields.avatar_cloud_copy) return
+    const { oldAvatarBlob,saveLocalAvatar } = await import('../../lib/avatarImage.js')
+    const { newImageKitPhotoId } = await import('../../lib/imageKitIdentity.js')
+    const blob = oldAvatarBlob(fields.avatar_url) ?? oldAvatarBlob(fields.avatar_cloud_copy)
+    if (blob && !fields.avatar_local_path) fields.avatar_local_path = await saveLocalAvatar(profile,newImageKitPhotoId(),blob)
+    if (/^data:/.test(fields.avatar_url ?? '')) fields.avatar_url = null
+    delete fields.avatar_cloud_copy
+    delete fields.avatar_cached_url
+    assertArchive(profile)
+    await db.execute('UPDATE profiles SET data=? WHERE uuid=?',[JSON.stringify(fields),profile])
+    await reloadLocalProfile(profile)
+  })
 }
 
 export async function restoreActiveArchive() {
@@ -157,6 +233,7 @@ export async function writeLegacyEnvelope(key: string, value: string, version?: 
   const profile = active.value
   const desired = rowsFromEnvelope(key, value, profile)
   const baseline = new Map(keyTables(key).map(table => [table, [...(cache.get(table) ?? [])]]))
+  let reminderChanged = false
   await runLocalWrite(async () => {
     assertArchive(profile)
     const db = await openArchiveDb()
@@ -191,6 +268,7 @@ export async function writeLegacyEnvelope(key: string, value: string, version?: 
           const fields = table === 'profiles' ? { ...next, is_active: 1 } : next
           const previous = version?.id === uuid ? writtenAgainstRemote(state,current,version.expected) : current
           await writeStored(tx, table, toStored(table, profile, uuid, fields, state, previous))
+          reminderChanged ||= changesAndroidReminders(table)
         }
         for (const row of known.values()) {
           const current = latest.get(row.uuid)
@@ -198,12 +276,14 @@ export async function writeLegacyEnvelope(key: string, value: string, version?: 
           const versioned = version?.id === row.uuid ? writtenAgainstRemote(state,current,version.expected) : current
           await tx.execute(`UPDATE ${table} SET deleted_at=?,updated_at=?,sync_state=?,base_version=? WHERE uuid=? AND profile_id=?`,
             [deletedAt, stamp(current.updated_at), state, versioned?.base_version ?? null, row.uuid, profile])
+          reminderChanged ||= changesAndroidReminders(table)
         }
       }
     })
     await reloadLocalArchive()
     notifyMutation()
   })
+  await refreshAfterReminderWrite(reminderChanged)
 }
 
 function stable(data: unknown): string | undefined {
@@ -231,13 +311,24 @@ export async function patchLocalProfile(profile: string, patch: Entity, expected
       const [current] = await tx.select<StoredRow>(`SELECT ${tableColumns('profiles').join(',')} FROM profiles WHERE uuid=?`,[profile])
       if (!current) throw new Error('找不到当前档案。')
       const state = await writeState(tx,profile)
-      const row = toStored('profiles',profile,profile,{ ...toEntity('profiles',current), ...patch },state,writtenAgainstRemote(state,current,expected))
+      const fields = { ...toEntity('profiles',current), ...patch }
+      const queued = Array.isArray(fields.profile_sync_fields) ? fields.profile_sync_fields : []
+      fields.profile_sync_fields = [...new Set([...queued, ...Object.keys(patch)])]
+      if (Object.hasOwn(patch,'avatar_url')) {
+        const [bound] = state === 'dirty' ? await tx.select('SELECT account_id FROM sync_binding WHERE profile_id=? AND enabled=1',[profile]) : []
+        fields.avatar_sync_owner = bound?.account_id ?? null
+        delete fields.avatar_cached_url
+        delete fields.avatar_cloud_copy
+        delete fields.avatar_cloud_owner
+      }
+      const row = toStored('profiles',profile,profile,fields,state,writtenAgainstRemote(state,current,expected))
       await writeStored(tx,'profiles',row)
       return toEntity('profiles',row)
     })
-    await reloadLocalArchive()
+    await reloadLocalProfile(profile)
     archiveChanged('profiles')
     notifyMutation()
+    window.dispatchEvent(new Event('xingxuji:profile-mutation'))
     return saved
   })
 }
@@ -317,7 +408,7 @@ async function lookup(id: string, deleted = false) {
 }
 
 async function addChange(change: Change, profile: string) {
-  return runLocalWrite(async () => {
+  const saved = await runLocalWrite(async () => {
     assertArchive(profile)
     const db = await openArchiveDb()
     const { table, row } = change
@@ -328,6 +419,8 @@ async function addChange(change: Change, profile: string) {
     notifyMutation()
     return toEntity(table, row)
   })
+  await refreshAfterReminderWrite(changesAndroidReminders(change.table))
+  return saved
 }
 
 export const localRepository: RecordRepository = {
@@ -354,7 +447,7 @@ export const localRepository: RecordRepository = {
     const found = await lookup(id)
     if (!found) throw new Error('找不到记录。')
     const { table } = found
-    return runLocalWrite(async () => {
+    const updated = await runLocalWrite(async () => {
       assertArchive(profile)
       const db = await openArchiveDb()
       const saved = await db.transaction(async tx => {
@@ -373,13 +466,23 @@ export const localRepository: RecordRepository = {
       notifyMutation()
       return saved
     })
+    await refreshAfterReminderWrite(changesAndroidReminders(table))
+    return updated
   },
   async removeRecord(id) {
     const profile = active.value
     const found = await lookup(id)
     if (!found) throw new Error('找不到记录。')
     await changeDeletion(found, profile, true)
-    await (await import('./photoFiles')).reconcilePhotoTrash(profile)
+    const { photoTables,reconcilePhotoTrash } = await import('./photoFiles')
+    const kind = Object.keys(photoTables).find(key=>photoTables[key] === found.table)
+    if (kind && profile === active.value) {
+      const entity = parseRow(found.row)
+      const photos = found.table === 'wishlist' ? [{ path:entity.cover_path }] : entity.images ?? entity.image_urls ?? []
+      const assets = photos.filter(photo=>imageKitPhotoId(photo?.path))
+      if (assets.length) await (await import('../../lib/photos.js')).discardRecordPhotos(kind,id,assets)
+    }
+    await reconcilePhotoTrash(profile)
   },
   async restoreRecord(id) {
     const profile = active.value
@@ -417,6 +520,7 @@ async function changeDeletion({ table, row }: Change, profile: string, remove: b
     archiveChanged(table)
     notifyMutation()
   })
+  await refreshAfterReminderWrite(changesAndroidReminders(table))
 }
 
 export async function listTrash() {

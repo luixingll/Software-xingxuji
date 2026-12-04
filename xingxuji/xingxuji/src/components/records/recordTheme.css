@@ -1,0 +1,7 @@
+.record-theme-book { --record-tone: #586584; }
+.record-theme-exercise { --record-tone: #67826e; }
+.record-theme-movie { --record-tone: #8c6b82; }
+.record-theme-trip { --record-tone: #9a7851; }
+.record-theme-social { --record-tone: #9a7167; }
+.record-theme-essay { --record-tone: #77728f; }
+.record-theme { --record-icon-color: color-mix(in srgb, var(--record-tone) 69%, var(--text)); }

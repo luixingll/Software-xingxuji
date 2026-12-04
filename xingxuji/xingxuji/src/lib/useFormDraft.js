@@ -31,7 +31,7 @@ export function useFormDraft(name, fields, { version = '', extra = {} } = {}) {
     if (complete) return
     dirty = true
     clearTimeout(timer)
-    timer = setTimeout(persist, 1000)
+    timer = setTimeout(persist, 300)
   }, { deep: true, flush: 'sync' })
   onBeforeUnmount(() => { clearTimeout(timer); persist() })
   return () => {

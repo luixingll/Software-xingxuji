@@ -1,10 +1,9 @@
 import { createApp } from 'vue'
 import { createMemoryHistory, createRouter, createWebHashHistory, createWebHistory } from 'vue-router'
-import App from './App.vue'
+import Root from './Root.vue'
 import { pinia } from './stores/accountStores.js'
 import { recordSectionTitle } from './components/records/recordKinds.js'
-import { cloudUser, initializeAuth } from './lib/supabase'
-import { initializeArchive } from './lib/archiveStorage.js'
+import { cloudBound, cloudUser, initializeAuth } from './lib/supabase'
 import { createStartupGuard } from './lib/startup.js'
 import { checkAdministrator, isWebAccount } from './lib/webManagement.js'
 import { appStore } from './stores/appStore.js'
@@ -31,6 +30,9 @@ const router = createRouter({
     { path: '/wishlist', component: () => import('./pages/WishlistPage.vue'), name: 'wishlist', meta: { title: '星愿罐' } },
     { path: '/diary', component: () => import('./pages/DiaryPage.vue'), name: 'diary', meta: { title: '朝夕簿' } },
     { path: '/report', component: () => import('./pages/ReportPage.vue'), name: 'report', meta: { title: '回望' } },
+    { path: '/search', component: () => import('./pages/SearchPage.vue'), name: 'search', meta: { title: '全局搜索', backTo:{name:'home'} } },
+    { path: '/search/record/:kind(focus|habit|checkin|countdown)/:id', component: () => import('./pages/SearchRecordPage.vue'),
+      name: 'search-record', meta: { title: '记录详情', backTo:{name:'search'} } },
     { path: '/profile', component: () => import('./pages/ProfilePage.vue'), name: 'profile', meta: { title: '个人资料' } },
     { path: '/notify', component: () => import('./pages/NotifyPage.vue'), name: 'notify', meta: { title: '通知与提醒' } },
     ...(isWebAccount ? [
@@ -76,10 +78,13 @@ const router = createRouter({
 
 clearLegacyTimerStorage()
 void clearLegacyTimerNotifications()
-const ready = Promise.all([startNativeLifecycle(), initializeArchive().then(() => initializeAuth().catch(() => {}))])
+const archiveReady = appStore.localArchive
+  ? import('./lib/archiveStorage.js').then(({ initializeArchive }) => initializeArchive())
+  : Promise.resolve()
+const ready = Promise.all([startNativeLifecycle(), archiveReady.then(() => initializeAuth().catch(() => {}))])
 let warmedFor
 let cancelWarmup
-router.beforeEach(createStartupGuard(ready, () => Boolean(cloudUser.value)))
+router.beforeEach(createStartupGuard(ready, () => Boolean(cloudUser.value), () => cloudBound.value))
 router.beforeEach(to => { to.meta.title = recordSectionTitle(to.params.kind, to.meta.title) })
 router.afterEach((to) => {
   const title = recordSectionTitle(to.params.kind, to.meta.title ?? '动态首页')
@@ -102,7 +107,7 @@ router.afterEach((to) => {
   }
 })
 ready.then(() => {
-  createApp(App).use(pinia).use(router).mount('#app')
+  createApp(Root).use(pinia).use(router).mount('#app')
   if (localArchiveBuild) void import('./lib/ai/useModelManager.js')
     .then(({useModelManager})=>useModelManager().initialize()).catch(()=>{})
 }).catch(() => {

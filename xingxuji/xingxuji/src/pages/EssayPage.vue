@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Feather } from 'lucide-vue-next'
 import { activeArchiveId, subscribeEntries } from '../repository/index.ts'
@@ -19,7 +19,7 @@ const id=computed(()=>route.params.id||'')
 const view=ref('active')
 const period=ref('all')
 const month=ref('')
-const rows=ref([])
+const rows=shallowRef([])
 const total=ref(0)
 const detail=ref(null)
 const editing=ref(null)
@@ -86,12 +86,19 @@ function ask(row) {
       <template v-if="!id" #actions><button class="btn btn-primary min-h-11" @click="editing={row:null}">+ 新增随笔</button></template>
     </PageHeader>
     <template v-if="!id">
-      <nav class="flex gap-2 flex-wrap" aria-label="随笔状态">
-        <button v-for="item in [{key:'active',label:'随笔'},{key:'archived',label:'已归档'},...(!activeArchiveId?[{key:'trash',label:'回收站'}]:[])]"
-          :key="item.key" :class="view===item.key?'btn-primary':'btn-quiet'" class="btn min-h-11"
-          :aria-pressed="view===item.key" @click="view=item.key">{{ item.label }}</button>
-      </nav>
-      <RecordDateFilter v-if="view!=='trash'" v-model:period="period" v-model:month="month" />
+      <div class="flex flex-wrap items-end gap-2" aria-label="随笔筛选">
+        <template v-if="view!=='trash'">
+          <RecordDateFilter v-model:period="period" v-model:month="month" />
+          <label class="grid gap-1 text-sm muted">归档状态
+            <select v-model="view" class="field min-h-11">
+              <option value="active">未归档</option>
+              <option value="archived">已归档</option>
+            </select>
+          </label>
+        </template>
+        <button v-if="!activeArchiveId" class="btn btn-quiet min-h-11" type="button"
+          @click="view=view==='trash'?'active':'trash'">{{ view==='trash'?'返回随笔':'回收站' }}</button>
+      </div>
     </template>
     <LoadState v-if="loading" state="loading" />
     <LoadState v-else-if="error&&!deleting" state="error" :message="error" @retry="refresh()" />
@@ -103,14 +110,15 @@ function ask(row) {
     <PagedFeed v-else tag="ol" row-tag="li" list-class="record-feed" row-class="record-feed-row"
       :first="rows" :total="total" :load-page="loadNext">
       <template #default="{row}">
-        <EssayCard :row="row" :trash="view==='trash'" :busy="busy" @edit="editing={row:$event}" @restore="change($event,'restore')" />
+        <EssayCard v-memo="[row.id, row.updated_at, view, busy]" :row="row" :trash="view==='trash'" :busy="busy"
+          @edit="editing={row:$event}" @archive="change($event,'archive')" @delete="ask" @restore="change($event,'restore')" />
       </template>
     </PagedFeed>
     <EssayEditor v-if="editing" :row="editing.row" @saved="finish" @close="editing=null" />
     <dialog ref="confirmDialog" class="panel essay-delete" aria-labelledby="essay-delete-title"
       @cancel="busy&&$event.preventDefault()" @close="deleting=null">
       <h2 id="essay-delete-title" class="font-bold">移入回收站？</h2>
-      <p>这篇随笔可在 30 天内恢复。</p>
+      <p>这篇随笔可在 30 天内恢复。到期后会清理关联图片。</p>
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
       <footer class="flex gap-2 justify-end">
         <button type="button" class="btn btn-quiet min-h-11" :disabled="busy" @click="confirmDialog.close()">取消</button>

@@ -158,6 +158,10 @@ export async function changeNotificationSettings(values) {
       if (generation !== revision) return false
       notificationSettings.value = { ...notificationSettings.value,...patch }
       if (needsCloud) notifyCloudPending.value = true
+      if (appStore.platform.mobileOS === 'android') {
+        const { flushAndroidReminderPlan } = await import('./localReminderRuntime.js')
+        await flushAndroidReminderPlan()
+      }
     }
     if (generation!==revision) return false
     if (needsCloud) {
@@ -216,9 +220,8 @@ export function startNotificationSettings() {
   window.addEventListener('xingxuji:notification-binding',refresh)
   window.addEventListener('online',refreshWhenVisible)
   document.addEventListener('visibilitychange',refreshWhenVisible)
-  const retry = setInterval(() => { if (notifyCloudPending.value) refreshWhenVisible() },45_000)
   return () => {
-    stop(); clearInterval(retry)
+    stop()
     window.removeEventListener('xingxuji:notification-binding',refresh)
     window.removeEventListener('online',refreshWhenVisible)
     document.removeEventListener('visibilitychange',refreshWhenVisible)

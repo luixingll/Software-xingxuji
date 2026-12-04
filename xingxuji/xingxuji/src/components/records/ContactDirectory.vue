@@ -1,31 +1,31 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LoadState from '../LoadState.vue'
-import { contactPageSize, contactRelations, deleteContact, listContacts, readContact, saveContact } from '../../repository/contactDirectory.ts'
+import PagedFeed from '../PagedFeed.vue'
+import { contactRelations, deleteContact, listContacts, readContact, saveContact } from '../../repository/contactDirectory.ts'
 import { subscribeEntries } from '../../repository/index.ts'
 import ContactEditor from './ContactEditor.vue'
 import ContactSummary from './ContactSummary.vue'
 
 const route=useRoute(), router=useRouter()
-const search=ref(''), relation=ref(''), archived=ref(false), page=ref(1)
-const rows=ref([]), total=ref(0), loading=ref(true), error=ref('')
+const search=ref(''), relation=ref(''), archived=ref(false)
+const rows=shallowRef([]), total=ref(0), loading=ref(true), error=ref('')
 const detail=ref(null), loadingDetail=ref(false), detailError=ref('')
 const editing=ref(null), confirm=ref(), deleting=ref(null), busy=ref(false), message=ref('')
 let request=0, detailRequest=0, debounce, unsubscribe
-const pages=computed(()=>Math.max(1,Math.ceil(total.value/contactPageSize)))
 const id=computed(()=>typeof route.query.contact==='string'?route.query.contact:'')
 const select=contact=>router.push({name:'social',params:{id:''},query:{tab:'contacts',...(contact?{contact:contact.id}:{})}})
+const loadPage=page=>listContacts({search:search.value,relation:relation.value,archived:archived.value,page})
 
 async function load(background=false) {
   const version=++request
   error.value=''
   if (!background) loading.value=true
   try {
-    const result=await listContacts({search:search.value,relation:relation.value,archived:archived.value,page:page.value})
+    const result=await loadPage(1)
     if (version!==request) return
     total.value=result.total
-    if (page.value>pages.value) { page.value=pages.value; return }
     rows.value=result.rows
   } catch (cause) { if (version===request) error.value=cause.message || '好友录暂时无法加载。' }
   finally { if (version===request) loading.value=false }
@@ -44,11 +44,9 @@ async function loadDetail(background=false) {
 watch([search,relation,archived],()=>{
   clearTimeout(debounce)
   request++
-  page.value=1
   loading.value=true
   debounce=setTimeout(()=>load(),180)
 })
-watch(page,()=>{ clearTimeout(debounce); void load() })
 watch(id,()=>{ message.value=''; void loadDetail() },{immediate:true})
 onMounted(()=>{
   void load()
@@ -124,16 +122,12 @@ async function saved(row) {
       <LoadState v-if="loading" state="loading" />
       <LoadState v-else-if="error" state="error" :message="error" @retry="load()" />
       <LoadState v-else-if="!rows.length" class="panel p-4" state="empty" :message="archived?'暂无符合条件的已归档好友。':'暂无符合条件的好友。'" />
-      <ul v-else class="panel overflow-hidden divide-y list-none p-0">
-        <li v-for="row in rows" :key="row.id">
+      <PagedFeed v-else tag="ul" row-tag="li" list-class="panel overflow-hidden divide-y list-none p-0"
+        :first="rows" :total="total" :load-page="loadPage" :estimate="90">
+        <template #default="{ row }">
           <button class="block w-full min-h-11 p-3 hover:bg-[var(--surface-alt)]" @click="select(row)"><ContactSummary :contact="row" /></button>
-        </li>
-      </ul>
-      <nav v-if="pages>1" class="flex flex-wrap gap-2 items-center" aria-label="好友录分页">
-        <button class="btn btn-quiet min-h-11" :disabled="page<=1" @click="page--">上一页</button>
-        <span class="tabular-nums">{{ page }} / {{ pages }}</span>
-        <button class="btn btn-quiet min-h-11" :disabled="page>=pages" @click="page++">下一页</button>
-      </nav>
+        </template>
+      </PagedFeed>
     </template>
     <p v-if="message" class="muted" role="status">{{ message }}</p>
     <ContactEditor v-if="editing" :contact="editing.row" @close="editing=null" @saved="saved" />

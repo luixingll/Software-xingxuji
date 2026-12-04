@@ -2,15 +2,15 @@
 import { optimisticUpdate } from '../lib/optimisticUpdate.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
-import { activeArchiveId } from '../repository/index.ts'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Plus } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { Activity, BookCheck, Bookmark, BookOpenText, CalendarDays, Check, Film, Flame, MapPinCheck, MapPinned, Plus, Route, Star, Timer } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import ChartPanel from '../components/LazyChartPanel.js'
 import RecordDateFilter from '../components/records/RecordDateFilter.vue'
 import PageHeader from '../components/PageHeader.vue'
 import RecordCard from '../components/records/RecordCard.vue'
 import RecordEditor from '../components/records/RecordEditor.vue'
+import RecordStatusIcon from '../components/records/RecordStatusIcon.vue'
 import { recordKinds, recordSectionTitle } from '../components/records/recordKinds.js'
 import { RECORD_PAGE_SIZE, deleteEntry, listEntries, recordModuleOverview, readEntry, setArchived, subscribeEntries } from '../repository/index.ts'
 import { localDate } from '../lib/dates.js'
@@ -21,6 +21,17 @@ import { formatDuration } from '../utils/format.js'
 const route = useRoute()
 const router = useRouter()
 const kind = computed(() => route.params.kind)
+const statusIcons = {
+  book: { reading:[BookOpenText],finished:[BookCheck],onhold:[Bookmark] },
+  movie: { watched:[Film,Check],wishlist:[Film,Star] },
+  trip: { visited:[MapPinCheck],planned:[MapPinned,CalendarDays] },
+}
+const exerciseMetrics = computed(() => [
+  { label:'运动次数',value:`${summary.value?.count ?? 0} 次`,icon:Activity },
+  { label:'总时长',value:formatDuration(summary.value?.durationSec ?? 0).text,icon:Timer },
+  { label:'总热量',value:`${summary.value?.calories ?? 0} 千卡`,icon:Flame },
+  { label:'总距离',value:`${summary.value?.distance ?? 0} 公里`,icon:Route },
+])
 const detailId = computed(() => route.params.id)
 const definition = computed(() => recordKinds[kind.value])
 const statuses = computed(() => recordStatuses[kind.value])
@@ -33,7 +44,7 @@ const period = ref('month')
 const month = ref('')
 const range = computed(() => wanxiangRange(period.value,month.value,today.value))
 const showingList = computed(() => detailId.value || !statuses.value || state.value)
-const rows = ref([])
+const rows = shallowRef([])
 const total = ref(0)
 const lastPage = computed(() => Math.max(1, Math.ceil(total.value / RECORD_PAGE_SIZE)))
 const loading = ref(false)
@@ -216,7 +227,7 @@ async function removeRecord() {
 </script>
 
 <template>
-  <section v-if="definition" aria-labelledby="record-page-title">
+  <section v-if="definition" :class="['record-theme', `record-theme-${kind}`]" aria-labelledby="record-page-title">
     <PageHeader :title="recordSectionTitle(kind, definition.name)" title-id="record-page-title"
       :subtitle="detailId ? undefined : definition.description" show-back back-label="万象留痕" back-to="/wanxiang">
       <template v-if="detailId" #back-extra>
@@ -242,20 +253,19 @@ async function removeRecord() {
 
     <LoadState v-if="!detailId && summaryLoading" state="loading" />
     <LoadState v-else-if="!detailId && summaryError" state="error" :message="summaryError" @retry="loadSummary()" />
-    <div v-else-if="!detailId && statuses" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
-      <button v-for="(label,key) in statuses" :key="key" type="button" class="panel p-4 min-h-11 text-left"
+    <div v-else-if="!detailId && statuses" class="grid gap-2 mb-4">
+      <button v-for="(label,key) in statuses" :key="key" type="button" class="panel record-stat-row p-4 min-h-11 text-left"
         :aria-pressed="state===key" :class="state===key?'ring-1 ring-[var(--accent)]':''" @click="chooseStatus(key)">
-        <span>{{ label }}</span>
-        <strong class="block tabular-nums">{{ summary?.counts?.[key] ?? 0 }} {{ kind==='book'?'本':kind==='movie'?'部':'次' }}</strong>
+        <RecordStatusIcon :icon="statusIcons[kind][key][0]" :badge="statusIcons[kind][key][1]" />
+        <span>{{ label }} <strong class="tabular-nums">{{ summary?.counts?.[key] ?? 0 }}{{ kind==='book'?'本':kind==='movie'?'部':'次' }}</strong></span>
       </button>
     </div>
     <section v-else-if="!detailId && kind==='exercise' && summary" class="record-summary panel">
       <h2>运动统计</h2>
       <dl class="summary-metrics tabular-nums">
-        <div><dt>运动次数</dt><dd>{{ summary.count }} 次</dd></div>
-        <div><dt>总时长</dt><dd>{{ formatDuration(summary.durationSec).text }}</dd></div>
-        <div><dt>总热量</dt><dd>{{ summary.calories }} 千卡</dd></div>
-        <div><dt>总距离</dt><dd>{{ summary.distance }} 公里</dd></div>
+        <div v-for="{label,value,icon} in exerciseMetrics" :key="label" class="record-stat-row">
+          <dt><RecordStatusIcon :icon="icon" />{{ label }}</dt><dd>{{ value }}</dd>
+        </div>
       </dl>
       <ChartPanel v-if="summary.count" type="bar" :labels="summary.buckets.map(bucket=>bucket.label)" :seconds="summary.buckets.map(bucket=>bucket.seconds)" />
       <p v-else class="muted">所选时间内暂无运动记录。</p>
@@ -284,7 +294,7 @@ async function removeRecord() {
           :row-class="kind === 'trip' && !detailId ? 'record-feed-row travel-feed-row' : 'record-feed-row'"
           :first="rows" :total="detailId ? rows.length : total" :load-page="loadNext">
           <template #default="{ row: entry }">
-            <RecordCard :entry="entry" :kind="kind" :busy="mutating" :detail="Boolean(detailId)"
+            <RecordCard v-memo="[entry.id, entry.updated_at, kind, mutating, detailId]" :entry="entry" :kind="kind" :busy="mutating" :detail="Boolean(detailId)"
               @view="openDetails(entry)" @edit="openEditor(entry)" @archive="toggleArchive(entry)" @delete="confirmDelete(entry)" />
           </template>
         </PagedFeed>
@@ -295,7 +305,7 @@ async function removeRecord() {
       :initial-status="state" @close="editing = null" @saved="saved" />
     <dialog ref="deleteDialog" class="delete-dialog panel" aria-labelledby="delete-record-title" @cancel.prevent="cancelDelete">
       <h2 id="delete-record-title">删除记录</h2>
-      <p>确定删除「{{ deleting?.title }}」？{{ activeArchiveId ? '可在 30 天内从回收站恢复。' : '此操作无法撤销。' }}</p>
+      <p>「{{ deleting?.title }}」将进入回收站，30 天内可恢复。到期后会清理关联图片。</p>
       <p v-if="deleting && mutationError" class="status-error" role="alert">{{ mutationError }}</p>
       <div class="delete-dialog-actions">
         <button type="button" class="btn btn-quiet" autofocus :disabled="mutating" @click="cancelDelete">取消</button>
@@ -342,17 +352,18 @@ async function removeRecord() {
 .summary-error { display: flex; align-items: center; gap: 0.65rem; }
 .summary-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.65rem;
   margin: 0.8rem 0;
 }
+.record-stat-row { display: flex; width: 100%; align-items: center; gap: .65rem; }
+.record-stat-row :deep(.record-status-icon) { flex: 0 0 2.5rem; }
 .summary-metrics > div {
   border-radius: 0.65rem;
   padding: 0.65rem 0.8rem;
   background: var(--surface-alt);
 }
-.summary-metrics dt { color: var(--muted); font-size: 0.82rem; }
-.summary-metrics dd { margin: 0.15rem 0 0; font-size: 1.02rem; font-weight: 650; overflow-wrap: anywhere; }
+.summary-metrics dt { display: flex; align-items: center; gap: .65rem; color: var(--muted); font-size: 0.82rem; }
+.summary-metrics dd { margin: 0; font-size: 1.02rem; font-weight: 650; overflow-wrap: anywhere; }
 .record-chart { max-width: 100%; min-width: 0; }
 .history { display: grid; gap: 0.8rem; }
 .history-heading p { margin: 0.18rem 0 0; font-size: 0.8rem; }

@@ -1,4 +1,5 @@
 <script setup>
+import './recordDialog.css'
 import { useFormDraft } from '../../lib/useFormDraft.js'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Star, X } from 'lucide-vue-next'
@@ -9,6 +10,7 @@ import PhotoUploader from './PhotoUploader.vue'
 import DatePickerWithCalendar from '../DatePickerWithCalendar.vue'
 import { dateFields } from '../../utils/chinadate.js'
 import { recordKinds } from './recordKinds.js'
+import { photoHttpUrl } from '../../lib/photoRecords.js'
 import { cleanExpenses, recordStatus, recordStatuses, sameArtwork, travelExpenseTypes, travelTotal } from '../../lib/wanxiang.js'
 
 const props = defineProps({
@@ -22,12 +24,17 @@ const original = props.entry
 const payload = original?.payload ?? {}
 const statusOptions = recordStatuses[props.kind]
 const hasArtwork = ['book','movie'].includes(props.kind)
-const hasGallery = ['movie','trip'].includes(props.kind)
+const galleryLimits = { book:9, exercise:6, movie:9, trip:12 }
+const hasGallery = Object.hasOwn(galleryLimits,props.kind)
 const photosEnabled = hasArtwork || hasGallery
 const recordId = original?.id ?? (photosEnabled ? crypto.randomUUID() : null)
 const storedPhotos = original && photosEnabled ? recordPhotoImages(original) : []
-const initialArtwork = storedPhotos.filter(photo=>sameArtwork(photo,payload.artwork_file)).slice(0,1)
-const initialPhotos = storedPhotos.filter(photo=>!sameArtwork(photo,payload.artwork_file))
+const legacyArtwork = hasArtwork && photoHttpUrl(props.kind === 'movie'
+  ? original?.poster_url ?? payload.poster_url : original?.cover_url ?? payload.cover_url)
+const managedArtwork = hasArtwork && storedPhotos.find(photo=>sameArtwork(photo,payload.artwork_file))
+const initialArtwork = managedArtwork ? [managedArtwork] : legacyArtwork ? [{ url:legacyArtwork }] : []
+const initialPhotos = storedPhotos.filter(photo=>!hasArtwork ||
+  (!sameArtwork(photo,payload.artwork_file) && (photo.path || photo.url !== legacyArtwork)))
 const initialStatus = recordStatus(props.kind,original?.status ?? props.initialStatus)
 const textValue = (value) => typeof value === 'string' ? value : ''
 const draft = reactive({
@@ -171,12 +178,12 @@ async function submit() {
       payload: { ...entryPayload(), calendar_date: dateFields(date, draft.date ? draft.calendar : null),
         end_calendar_date: draft.end ? dateFields(draft.end, draft.endCalendar) : null },
     }
-    if (props.kind === 'movie') entry.poster_url = null
     if (photosEnabled) {
       const artwork=stage(artworkUploader.value)
       const gallery=wanted.value ? [] : stage(photoUploader.value)
-      entry.images=[...artwork,...gallery]
+      entry.images=[...artwork.filter(photo=>photo.path),...gallery]
       entry.payload.artwork_file=artwork[0]?.path?.split('/').at(-1) ?? null
+      if (hasArtwork) entry[props.kind === 'movie' ? 'poster_url' : 'cover_url'] = artwork[0]?.url || null
     }
     const row = await saveEntry(entry, photosEnabled && !original ? { create: true } : undefined)
     uploaders.forEach(uploader=>uploader.finishSave(true))
@@ -195,9 +202,9 @@ async function submit() {
 <template>
   <dialog ref="dialog" class="record-dialog panel" aria-labelledby="record-editor-title" @cancel.prevent="close">
     <form class="record-form" @submit.prevent="submit">
-      <header class="dialog-header">
+      <header class="record-dialog-header">
         <h2 id="record-editor-title">{{ entry ? '编辑' : '新增' }}{{ item.label }}记录</h2>
-        <button type="button" class="btn btn-quiet close-button" aria-label="关闭编辑窗口" :disabled="saving || closing || photosBusy" @click="close">
+        <button type="button" class="btn btn-quiet record-dialog-close" aria-label="关闭编辑窗口" :disabled="saving || closing || photosBusy" @click="close">
           <X :size="19" aria-hidden="true" />
         </button>
       </header>
@@ -318,11 +325,11 @@ async function submit() {
         <button type="button" class="btn btn-quiet justify-self-start" @click="draft.packing.push({name:'',checked:false})">添加物品</button>
       </fieldset>
       <PhotoUploader v-if="hasArtwork" ref="artworkUploader" :kind="kind" :record-id="recordId" :images="initialArtwork"
-        :heading="kind==='book'?'封面图片':'海报图片'" :limit="1" :disabled="saving || closing" @busy="artworkBusy = $event" />
+        artwork :heading="kind==='book'?'封面图片':'海报图片'" :limit="1" :disabled="saving || closing" @busy="artworkBusy = $event" />
       <PhotoUploader v-if="hasGallery" v-show="!wanted && !planned" ref="photoUploader" :kind="kind" :record-id="recordId" :images="initialPhotos"
-        :limit="kind === 'movie' ? 9 : 12" :disabled="saving || closing" @busy="galleryBusy = $event" />
+        :limit="galleryLimits[kind]" :disabled="saving || closing" @busy="galleryBusy = $event" />
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
-      <footer class="dialog-actions">
+      <footer class="record-dialog-actions">
         <button type="button" class="btn btn-quiet" :disabled="saving || closing || photosBusy" @click="close">取消</button>
         <button type="submit" class="btn btn-primary" :disabled="saving || closing || photosBusy">{{ saving ? '正在保存…' : '保存记录' }}</button>
       </footer>
@@ -331,32 +338,6 @@ async function submit() {
 </template>
 
 <style scoped>
-.record-dialog {
-  width: min(calc(100% - 1.5rem), 39rem);
-  max-width: none;
-  max-height: min(88dvh, 48rem);
-  margin: auto;
-  padding: clamp(1rem, 3vw, 1.65rem);
-  color: var(--text);
-  overflow: auto;
-}
-.record-dialog::backdrop { background: rgb(18 22 34 / 55%); }
-.record-form { display: grid; gap: 1rem; }
-.dialog-header,
-.dialog-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-}
-.dialog-header h2 {
-  margin: 0;
-  font-family: var(--serif);
-  font-size: 1.4rem;
-  font-weight: 650;
-}
-.dialog-actions { justify-content: flex-end; }
-.close-button { padding: 0.4rem; }
 .form-grid { gap: 0.85rem 1rem; }
 .record-label {
   display: grid;

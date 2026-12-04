@@ -2,20 +2,19 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChartColumn, ChevronLeft, ChevronRight, Download, ImageDown } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
+import RecordMonthInput from '../components/records/RecordMonthInput.vue'
 import MonthlyReview from '../components/report/MonthlyReview.vue'
 import AnnualReview from '../components/report/AnnualReview.vue'
 import { periodLabel, summary } from '../components/report/presentation.js'
 import { downloadBlob, reportPng } from '../components/report/export.js'
 import { localDate } from '../lib/dates.js'
 import { moveMonth } from '../lib/review.js'
-import { fetchReview, subscribeEntries } from '../repository/index.ts'
-import { wishlistStorageKey } from '../repository/index.ts'
-import { user } from '../repository/index.ts'
+import { fetchReview, subscribeEntries, user, wishlistStorageKey } from '../repository/index.ts'
 import { cachedReview, invalidateReviews } from '../lib/reviewCache.js'
 
-const today = localDate(), annual = ref(false)
-const month = ref(moveMonth(today,-1)), year = ref(today.slice(0,4)+'-01-01')
-const start = computed(() => annual.value ? year.value : month.value)
+const annual = ref(false)
+const month = ref(localDate().slice(0,7))
+const start = computed(() => annual.value ? month.value.slice(0,4)+'-01-01' : month.value+'-01')
 const title = computed(() => periodLabel(start.value, annual.value))
 const key = computed(() => [user.value?.id, annual.value, start.value].join('/'))
 const result = ref(null), error = ref(''), loading = ref(false)
@@ -59,10 +58,8 @@ onUnmounted(() => {
   window.removeEventListener('storage', sharedChange)
 })
 function shift(amount) {
-  if (annual.value) year.value = moveMonth(year.value, amount * 12)
-  else month.value = moveMonth(month.value, amount)
+  month.value = moveMonth(month.value, annual.value ? amount * 12 : amount).slice(0,7)
 }
-function viewYear() { year.value = month.value.slice(0,4)+'-01-01'; annual.value = true }
 function closeImage() {
   dialog.value?.close()
   if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
@@ -91,14 +88,14 @@ function json() {
 <template>
   <div class="review-page tabular-nums">
     <PageHeader class="review-toolbar" :eyebrow-icon="ChartColumn" eyebrow-text="记录统计"
-      title="回望" subtitle="月度简述与年度报告。">
-      <template #actions>
-        <div class="review-tabs" aria-label="报告周期">
-          <button type="button" :aria-pressed="!annual" @click="annual=false">月度</button>
-          <button type="button" :aria-pressed="annual" @click="annual=true">年度</button>
-        </div>
-      </template>
-    </PageHeader>
+      title="回望" subtitle="月度简述与年度报告。" />
+    <div class="review-filters">
+      <div class="review-tabs" role="group" aria-label="报告周期">
+        <button type="button" :aria-pressed="!annual" @click="annual=false">月度</button>
+        <button type="button" :aria-pressed="annual" @click="annual=true">年度</button>
+      </div>
+      <RecordMonthInput v-model="month" required />
+    </div>
     <div class="review-controls">
       <button class="icon-btn" :aria-label="annual ? '上一年' : '上个月'" @click="shift(-1)"><ChevronLeft :size="18" /></button>
       <strong>{{ title }}</strong>
@@ -115,7 +112,7 @@ function json() {
         <MonthlyReview v-else :report="result.current" :previous="result.previous" />
       </div>
       <footer class="review-actions">
-        <button v-if="!annual" class="btn btn-quiet" @click="viewYear">查看年度报告 <ChevronRight :size="15" /></button>
+        <button v-if="!annual" class="btn btn-quiet" @click="annual=true">查看年度报告 <ChevronRight :size="15" /></button>
         <button class="btn btn-quiet" :disabled="busy" @click="generate"><ImageDown :size="16" />{{ busy ? '生成中…' : '生成图片' }}</button>
         <button class="btn btn-quiet" @click="json"><Download :size="16" />导出数据</button>
       </footer>
@@ -137,8 +134,11 @@ function json() {
   font:700 clamp(26px,4vw,36px)/1.3 var(--serif);
   letter-spacing:normal;
 }
-.review-tabs { gap:2px; padding:3px; border-radius:10px; border:1px solid var(--line); background:var(--surface-alt); }
-.review-tabs button { min-height:44px; padding:0 16px; border-radius:7px; }
+.review-filters { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:end; gap:8px 12px; }
+.review-filters label { margin-inline-start:auto; }
+.review-filters input { width:100%; min-width:0; }
+.review-tabs { flex-wrap:nowrap; gap:2px; padding:3px; border-radius:10px; border:1px solid var(--line); background:var(--surface-alt); }
+.review-tabs button { min-height:44px; padding:0 12px; border-radius:7px; white-space:nowrap; }
 .review-tabs button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); font-weight:650; }
 .review-controls .icon-btn { min-width:44px; min-height:44px; }
 .review-controls { gap:6px; }

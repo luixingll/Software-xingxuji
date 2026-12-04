@@ -4,7 +4,7 @@ import { localDate } from './dates.js'
 import { dateFields } from '../utils/chinadate.js'
 import { invalidateReviews } from './reviewCache.js'
 import { cleanDiary, diaryDraft, localDiaryOverview } from './diary.js'
-import { discardRecordPhotos, flushPhotoCleanup, readLocalPhoto } from './photos.js'
+import { discardRecordPhotos, flushPhotoCleanup, localRecordPhotoAvailable } from './photos.js'
 import { photoPathMatches } from './photoRecords.js'
 import { activeArchiveId, localArchiveReady, readLocalDiary, changeLocalDiary, localRepository } from '../repository/local/index.ts'
 import { sqliteDiaryOverview } from '../repository/local/statistics.ts'
@@ -90,7 +90,7 @@ export async function saveDiaryDay({ id, day, updatedAt, draft, createOnly = fal
   }
   const profile = activeArchiveId.value
   for (const { path } of fields.images) {
-    if (!photoPathMatches(path, 'demo', id) || !await readLocalPhoto('diary', path)) throw new Error('请重新上传无法读取的照片。')
+    if (!photoPathMatches(path, 'demo', id) || !await localRecordPhotoAvailable('diary', path)) throw new Error('请重新上传无法读取的照片。')
   }
   if (profile) {
     const {previous,saved} = await changeLocalDiary(profile,day,current => {

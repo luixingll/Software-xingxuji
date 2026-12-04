@@ -1,4 +1,5 @@
 <script setup>
+import './recordDialog.css'
 import { useFormDraft } from '../../lib/useFormDraft.js'
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
@@ -13,14 +14,15 @@ import PhotoUploader from './PhotoUploader.vue'
 const props = defineProps({ record: { type: Object, default: null } })
 const emit = defineEmits(['close', 'saved'])
 const calendarDate = ref(props.record?.calendar_date ?? null)
-const id = props.record?.id ?? crypto.randomUUID()
+const original = props.record
+const id = original?.id ?? crypto.randomUUID()
 const initialImages = recordPhotoImages(props.record)
 const draft = reactive({ title: props.record?.title ?? '', type: props.record?.type ?? 'meal', custom_type: props.record?.custom_type ?? '',
   people: [...(props.record?.people ?? [])], contact_ids:[...(props.record?.contact_ids ?? [])],
   record_date: props.record?.record_date ?? localDate(),
   location: props.record?.location ?? '', cost: props.record?.cost ?? '', feeling: props.record?.feeling ?? '',
   content: props.record?.content ?? '', tags: (props.record?.tags ?? []).join('，') })
-const clearDraft = useFormDraft('social:' + (props.record?.id ?? 'new'), draft, {
+const clearDraft = useFormDraft('social:' + (original?.id ?? 'new'), draft, {
   version: props.record?.updated_at, extra: { calendarDate },
 })
 const dialog = ref(null)
@@ -113,8 +115,8 @@ async function save() {
     const people = cleanNames([...draft.people, ...person.value.split(/[,，、\n]/)])
     const images = photos.beginSave()
     staged = true
-    const record = await saveSocialRecord({ ...draft, calendar_date: calendarDate.value, id, people, images, expectedUpdatedAt: props.record?.updated_at,
-      tags: draft.tags.split(/[,，、\n]/) }, !props.record)
+    const record = await saveSocialRecord({ ...draft, calendar_date: calendarDate.value, id, people, images, expectedUpdatedAt: original?.updated_at,
+      tags: draft.tags.split(/[,，、\n]/) }, !original)
     photos.finishSave(true)
     staged = false
     clearDraft()
@@ -127,11 +129,11 @@ async function save() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel social-editor" aria-labelledby="social-editor-title" @cancel.prevent="close">
-    <form class="grid gap-3" @submit.prevent="save">
-      <header class="flex items-center justify-between gap-2">
+  <dialog ref="dialog" class="panel record-dialog social-editor" aria-labelledby="social-editor-title" @cancel.prevent="close">
+    <form class="record-form" @submit.prevent="save">
+      <header class="record-dialog-header">
         <h2 id="social-editor-title">{{ record ? '编辑情谊记录' : '添加情谊记录' }}</h2>
-        <button class="btn btn-quiet social-touch" type="button" aria-label="关闭表单" :disabled="saving || closing || photosBusy" @click="close"><X :size="18" /></button>
+        <button class="btn btn-quiet record-dialog-close" type="button" aria-label="关闭编辑窗口" :disabled="saving || closing || photosBusy" @click="close"><X :size="19" /></button>
       </header>
       <label class="grid gap-1">标题<input v-model="draft.title" class="field" maxlength="160" required autofocus /></label>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -177,18 +179,15 @@ async function save() {
       <PhotoUploader ref="uploader" kind="social" :record-id="id" :images="initialImages" :limit="9" :disabled="saving || closing" @busy="photosBusy = $event" />
       <label class="grid gap-1">标签<input v-model="draft.tags" class="field" maxlength="240" placeholder="用逗号或顿号分隔" /></label>
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
-      <footer class="flex flex-wrap justify-end gap-2">
-        <button class="btn btn-quiet social-touch" type="button" :disabled="saving || closing || photosBusy" @click="close">取消</button>
-        <button class="btn btn-primary social-touch" type="submit" :disabled="saving || closing || photosBusy || adding">{{ saving ? '正在保存…' : '保存情谊记录' }}</button>
+      <footer class="record-dialog-actions">
+        <button class="btn btn-quiet" type="button" :disabled="saving || closing || photosBusy" @click="close">取消</button>
+        <button class="btn btn-primary" type="submit" :disabled="saving || closing || photosBusy || adding">{{ saving ? '正在保存…' : '保存记录' }}</button>
       </footer>
     </form>
   </dialog>
 </template>
 
 <style scoped>
-.social-editor { width: min(36rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 1.5rem); margin: auto; padding: 1rem; color: var(--text); }
-.social-editor::backdrop { background: rgb(25 20 33 / 52%); }
-h2 { font-size: 1.12rem; font-weight: 700; }
 .field { width: 100%; min-width: 0; min-height: 44px; }
 .social-name-input { width: auto; flex: 1 1 10rem; }
 .social-touch { min-width: 44px; min-height: 44px; overflow-wrap: anywhere; }

@@ -91,9 +91,10 @@ export async function localNotifyClaim(profile: string, notice, status = 'skippe
   return db.transaction(async tx => {
     const [row] = await tx.select('SELECT id FROM notify_logs WHERE profile_id=? AND ref_id=? AND send_date=?',[profile,notice.key,notice.day])
     if (row) return false
+    const createdAt = Number.isFinite(notice.deliveredAt) ? new Date(notice.deliveredAt).toISOString() : new Date().toISOString()
     await tx.execute(`INSERT INTO notify_logs(id,profile_id,ref_id,title,plan_time,send_date,status,error_msg,deferred_reason,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?)`,[crypto.randomUUID(),profile,notice.key,notice.body,new Date(notice.at).toISOString(),notice.day,
-      status,message || null,notice.reason || null,new Date().toISOString()])
+      status,message || null,notice.reason || null,createdAt])
     return true
   })
 }

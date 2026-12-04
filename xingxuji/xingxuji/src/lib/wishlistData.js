@@ -6,7 +6,7 @@ import { supabase } from './supabase.js'
 import { localDate } from './dates.js'
 import { invalidateReviews } from './reviewCache.js'
 import { photoPathMatches } from './photoRecords.js'
-import { discardRecordPhotos, flushPhotoCleanup, readLocalPhoto } from './photos.js'
+import { discardRecordPhotos, flushPhotoCleanup, localRecordPhotoAvailable } from './photos.js'
 import { WISH_PAGE_SIZE, canDrawWish, cleanWish, cleanWishLog, coverImages, localWishOverview, newestFirst } from './wishlist.js'
 
 export const wishlistStorageKey = 'xingxuji:wishlist-v1'
@@ -27,7 +27,7 @@ function checked({ data, error }) {
 
 async function verifyLocalPhotos(kind, id, images) {
   for (const { path } of images) {
-    if (path && (!photoPathMatches(path, 'demo', id) || !await readLocalPhoto(kind, path))) throw new Error('请重新上传无法读取的照片。')
+    if (path && (!photoPathMatches(path, 'demo', id) || !await localRecordPhotoAvailable(kind, path))) throw new Error('请重新上传无法读取的照片。')
   }
 }
 

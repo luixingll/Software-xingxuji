@@ -69,10 +69,7 @@ export async function sqliteFocusStatistics() {
   }
 }
 
-export async function sqliteDashboardSummary(page = 1) {
-  const db = await openArchiveDb()
-  const profile = activeArchiveId.value
-  const today = localDate()
+function dashboardDay(profile: string, today: string) {
   const tables = Object.entries(entryKinds).filter(([table]) => table !== 'contacts')
   const daily = (table, kind) => `SELECT uuid AS id,'${kind}' AS kind,${table === 'habit_checkins' ?
     "coalesce(json_extract(data,'$.title'),'习惯打卡')" : 'title'} AS title,created_at,record_date,data FROM ${table}
@@ -81,6 +78,22 @@ export async function sqliteDashboardSummary(page = 1) {
       SELECT uuid,'diary','写了一篇日记',created_at,record_date,'{}' FROM diary_entry
       WHERE ${visible} AND is_private=0 AND record_date=? )`
   const bindings = [...tables, null].flatMap(() => [profile, today])
+  return {activity, bindings}
+}
+
+export async function sqliteDashboardActivity(page = 1) {
+  const {activity, bindings} = dashboardDay(activeArchiveId.value, localDate())
+  const db = await openArchiveDb()
+  return db.select(activity + `SELECT id,kind,title,created_at,json_extract(data,'$.status') AS status,
+    json_extract(data,'$.duration_sec') AS duration_sec FROM day ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,
+    [...bindings, size, (page - 1) * size])
+}
+
+export async function sqliteDashboardSummary(page = 1) {
+  const today = localDate()
+  const profile = activeArchiveId.value
+  const {activity, bindings} = dashboardDay(profile, today)
+  const db = await openArchiveDb()
   const [focus, [counts], rows, [checks]] = await Promise.all([
     sqliteFocusStatistics(),
     db.select<{ total: number, life: number }>(activity + "SELECT count(*) AS total,count(CASE WHEN kind IN ('book','exercise','movie','trip','social','essay') THEN 1 END) AS life FROM day", bindings),
@@ -323,6 +336,13 @@ export async function sqliteTaskMarks(from:string,to:string) {
     count(CASE WHEN status='pending' THEN 1 END) AS pending,count(CASE WHEN status='done' THEN 1 END) AS done
     FROM tasks WHERE ${visible} AND record_date BETWEEN ? AND ? GROUP BY record_date ORDER BY record_date`,
   [activeArchiveId.value,from,to])
+}
+
+export async function sqliteSocialTypeCounts({ person,archived,dateFrom,dateTo }) {
+  return (await openArchiveDb()).select<{type:string,count:number}>(`SELECT type,count(*) AS count
+    FROM social_record s WHERE profile_id=? AND is_archived=? AND deleted_at IS NULL AND record_date BETWEEN ? AND ?
+    AND (?='' OR EXISTS(SELECT 1 FROM json_each(s.people) WHERE value=?)) GROUP BY type`,
+  [activeArchiveId.value,+archived,dateFrom??'0001-01-01',dateTo??'9999-12-31',person,person])
 }
 
 export async function sqliteSocialOverview({ date,type,person,archived,monthOnly,dateFrom,dateTo,page }) {

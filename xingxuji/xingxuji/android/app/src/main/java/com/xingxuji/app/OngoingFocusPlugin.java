@@ -6,6 +6,9 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.SystemClock;
+import android.text.format.DateUtils;
+import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import com.getcapacitor.JSObject;
@@ -44,20 +47,25 @@ public class OngoingFocusPlugin extends Plugin {
             }
         }
         boolean rest = "rest".equals(call.getString("segment"));
+        String label = countdown ? (rest ? "休息剩余时间" : "专注剩余时间") : "已专注时长";
+        RemoteViews timer = new RemoteViews(context.getPackageName(), R.layout.focus_notification);
+        timer.setTextViewText(R.id.focus_label, label);
+        timer.setChronometerCountDown(R.id.focus_duration, countdown);
+        timer.setChronometer(R.id.focus_duration, SystemClock.elapsedRealtime() + (when - now), null, true);
         Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent content = PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         NotificationCompat.Builder notice = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(rest ? "星序集 · 休息计时" : "星序集 · 专注计时")
-            .setContentText(countdown ? "剩余时间" : "已专注时长")
-            .setWhen(when)
-            .setShowWhen(true)
-            .setUsesChronometer(true)
-            .setChronometerCountDown(countdown)
+            .setContentText(label + " " + DateUtils.formatElapsedTime(Math.abs(when - now) / 1000))
+            .setShowWhen(false)
+            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(timer)
+            .setCustomBigContentView(timer)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setOngoing(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(content);
         if (countdown) notice.setTimeoutAfter(when - now);
         try {

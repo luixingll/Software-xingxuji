@@ -1,17 +1,19 @@
 import { appStore } from '../stores/appStore.js'
 import { compressImage } from './compressImage.js'
-import { supabase, user } from './supabase.js'
+import { cloudAuthAvailable, supabase, user } from './supabase.js'
 import { normalizePhotoImages, photoBuckets, photoMaxBytes, photoPathMatches } from './photoRecords.js'
 import { localArchiveReady } from '../repository/local/index.ts'
 import { discardPhotoFiles, ownsLegacyPhotos, photoBlob, photoUrl, savePhotoFile } from '../repository/local/photoFiles.ts'
-import { thumbnailBucket, legacyThumbnailBucket, thumbnailKey, thumbnailOptions, uploadThumbnail } from './photoThumbnails.js'
+import { thumbnailBucket, legacyThumbnailBucket, thumbnailKey, thumbnailOptions } from './photoThumbnails.js'
+import { imageKitPhotoId, newImageKitPhotoId } from './imageKitIdentity.js'
+import { discardImageKitPhoto, enqueueImageKitPhoto, imageKitSettings, resolveImageKitPhotos } from './imageKitPhotos.js'
 
 export { normalizePhotoImages, recordPhotoImages } from './photoRecords.js'
 
 const photoStore = 'photos'
 export const photoSignedLifetime = 15 * 60
 const cleanupKey = 'xingxuji:photo-cleanup:'
-const keepsOrigin = appStore.platform.native || appStore.platform.desktop
+const keepsOrigin = appStore.localArchive
 export const prepareRecordPhoto = file => compressImage(file, keepsOrigin ? undefined : thumbnailOptions)
 let localDatabase
 let cleanupInFlight
@@ -58,6 +60,10 @@ export async function readLocalPhoto(kind, path) {
   const original = await readLegacyPhoto(kind, path)
   if (original) await savePhotoFile(kind, path, original)
   return original ? photoBlob(kind,path) : null
+}
+
+export async function localRecordPhotoAvailable(kind,path) {
+  return Boolean(imageKitPhotoId(path) || await readLocalPhoto(kind,path))
 }
 
 export async function writeLocalPhoto(kind, path, blob) {
@@ -139,7 +145,9 @@ export async function flushPhotoCleanup(recordId) {
 export async function discardRecordPhotos(kind, recordId, images) {
   const bucket = photoBuckets[kind]
   const ownerId = supabase ? user.value?.id : 'demo'
-  const paths = affectedPaths(images, ownerId, recordId)
+  const paths = affectedPaths(images, ownerId, recordId).filter(path=>!supabase || !imageKitPhotoId(path))
+  await Promise.all(images.filter(photo=>imageKitPhotoId(photo?.path) && photoPathMatches(photo.path,ownerId,recordId))
+    .map(photo=>discardImageKitPhoto(kind,recordId,photo)))
   if (!bucket || !paths.length) return
   if (!supabase) {
     if (localArchiveReady()) {
@@ -156,36 +164,41 @@ export async function discardRecordPhotos(kind, recordId, images) {
   await flushPhotoCleanup(recordId)
 }
 
-export async function uploadRecordPhoto(kind, recordId, blob, onProgress = () => {}) {
+export async function uploadRecordPhoto(kind, recordId, blob, onProgress = () => {}, imageKit = null, onNotice) {
+  if (supabase) {
+    const config = imageKitSettings.value ?? imageKit
+    if (!config) throw new Error('登录后可上传至云端图床，当前图片仅保存本地')
+    return enqueueImageKitPhoto(kind,recordId,blob,config,onProgress,onNotice)
+  }
   const bucket = photoBuckets[kind]
   const ownerId = supabase ? user.value?.id : 'demo'
-  const path = `${ownerId}/${recordId}/${crypto.randomUUID()}.webp`
+  const id = localArchiveReady() && cloudAuthAvailable && !appStore.direct ? newImageKitPhotoId() : crypto.randomUUID()
+  const path = `${ownerId}/${recordId}/${id}.webp`
   if (!bucket || !photoPathMatches(path, ownerId, recordId) || blob?.type !== 'image/webp' || blob.size <= 0 || blob.size > photoMaxBytes) {
     throw new Error('照片需为不超过 500 KB 的 WebP 文件。')
   }
   onProgress(0)
-  if (!supabase) await writeLocalPhoto(kind, path, blob)
-  else {
-    const thumb = blob.size <= thumbnailOptions.maxBytes ? blob : await compressImage(blob,thumbnailOptions)
-    const uploaded = await uploadThumbnail(supabase,ownerId,path,thumb)
-    if (uploaded.error) {
-      // The service can accept the upload even if the response is interrupted.
-      void discardRecordPhotos(kind, recordId, [{ path }]).catch(() => {})
-      throw uploaded.error
-    }
-  }
+  await writeLocalPhoto(kind, path, blob)
   onProgress(100)
   return { url:'', path, caption: '' }
 }
 
-export async function resolvePhotoImages(kind, images) {
+export async function resolvePhotoImages(kind, images, options) {
   const photos = normalizePhotoImages(images)
+  const imageKit = resolveImageKitPhotos(kind,photos.filter(photo=>imageKitPhotoId(photo.path)),options)
+  const legacy = await resolveStandardPhotos(kind,photos.filter(photo=>!imageKitPhotoId(photo.path)),options)
+  const remote = new Map((await imageKit).map(photo=>[photo.path,photo]))
+  let next = 0
+  return photos.map(photo=>remote.get(photo.path) ?? legacy[next++])
+}
+
+async function resolveStandardPhotos(kind, photos,{ thumbnails=true }={}) {
   const ownerId = supabase ? user.value?.id : 'demo'
   const bucket = photoBuckets[kind]
   const paths = affectedPaths(photos, ownerId)
   if (supabase) {
     const signed = new Map()
-    if (bucket && paths.length) {
+    if (thumbnails && bucket && paths.length) {
       const keys = new Map(paths.map(path=>[thumbnailKey(ownerId,path),path]))
       const { data } = await supabase.storage.from(thumbnailBucket).createSignedUrls([...keys.keys()],photoSignedLifetime)
       for (const item of data ?? []) if (item.signedUrl) signed.set(keys.get(item.path),item.signedUrl)
@@ -195,13 +208,13 @@ export async function resolvePhotoImages(kind, images) {
         for (const item of fallback.data ?? []) if (item.signedUrl) signed.set(item.path,item.signedUrl)
       }
     }
-    return photos.map(photo => photo.path ? { ...photo, url:signed.get(photo.path) ?? '' } : photo)
+    return photos.map(photo => photo.path ? { ...photo, url:signed.get(photo.path) ?? '',loadOriginal:async()=>'' } : photo)
   }
   const allowed = new Set(paths)
   return Promise.all(photos.map(async photo => {
     if (!photo.path) return appStore.platform.web ? photo : { ...photo, url: '' }
     if (localArchiveReady() && bucket && allowed.has(photo.path)) {
-      return { ...photo, url: await resolveLocalPhoto(kind, photo.path), managed: true,
+      return { ...photo, url: thumbnails ? await resolveLocalPhoto(kind, photo.path) : '', managed: true,
         loadOriginal: () => resolveLocalPhoto(kind, photo.path, true) }
     }
     const blob = bucket && allowed.has(photo.path) ? await readLocalPhoto(kind, photo.path).catch(() => null) : null

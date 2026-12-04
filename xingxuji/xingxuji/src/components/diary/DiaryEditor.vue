@@ -120,7 +120,7 @@ async function reload() {
       </div>
 
       <DiaryMoodWeather v-model:mood="draft.mood" v-model:weather="draft.weather" />
-      <PhotoUploader ref="uploader" kind="diary" :record-id="id" :limit="9" :images="initialImages" :staged-paths="stagedPaths" preserve-draft
+      <PhotoUploader ref="uploader" kind="diary" :record-id="id" :limit="6" :images="initialImages" :staged-paths="stagedPaths" preserve-draft
         :disabled="busy || closing" @busy="photosBusy = $event" @change="draft.images = $event" />
       <div class="diary-tag-editor">
         <label class="field">标签<input v-model="tagInput" maxlength="30" placeholder="输入后按回车" @keydown.enter.prevent="addTag" /></label>

@@ -2,7 +2,11 @@ import { appStore } from '../../stores/appStore.js'
 import schema from './migrations/001_archive.sql?raw'
 import wanxiangSchema from './migrations/002_wanxiang.sql?raw'
 import essaySchema from './migrations/003_essay.sql?raw'
+import performanceSchema from './migrations/004_performance.sql?raw'
 import { archiveFiles, lockBrowserArchive } from './platformFiles'
+export async function memoryDatabase(bytes?: Uint8Array) {
+  return (await import('./sqliteMemory')).memoryDatabase(bytes)
+}
 
 export const schemaVersion = 1
 type Param = string | number | null
@@ -22,69 +26,66 @@ type Backend = Queries & { batch(items: Statement[]): Promise<void>, vacuum(path
 const filename = 'xingxuji.db'
 const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 let implementation: Promise<ArchiveDb>
-let sqlModule
-
-export async function memoryDatabase(bytes?: Uint8Array) {
-  sqlModule ??= import('sql.js/dist/sql-wasm-inline.js').then(({ default: load }) => load())
-  const SQL = await sqlModule
-  const db = new SQL.Database(bytes)
-  const select = <T extends Row = Row>(sql: string, params: Param[] = []): T[] => {
-    const stmt = db.prepare(sql, params)
-    try {
-      const rows = []
-      while (stmt.step()) rows.push(stmt.getAsObject() as T)
-      return rows
-    } finally { stmt.free() }
-  }
-  return { db, select }
-}
 
 async function portableDb(): Promise<Backend> {
   const files = await archiveFiles()
+  const { default: SQLiteWorker } = await import('./sqlite.worker.ts?worker&inline')
+  const worker = new SQLiteWorker()
+  let serial = 0
+  let failure: Error | undefined
+  const jobs = new Map<number,{ resolve: (value: any) => void, reject: (error: Error) => void }>()
+  worker.onmessage = ({ data: { id, value, error } }) => {
+    const job = jobs.get(id)
+    jobs.delete(id)
+    if (error) job?.reject(new Error(error))
+    else job?.resolve(value)
+  }
+  worker.onerror = () => {
+    failure = new Error('本地数据库后台进程已停止，请重新打开星序集。')
+    for (const job of jobs.values()) job.reject(failure)
+    jobs.clear()
+    worker.terminate()
+  }
+  function request<T = void>(operation: string, ...args: unknown[]) {
+    if (failure) return Promise.reject<T>(failure)
+    return new Promise<T>((resolve, reject) => {
+      const id = ++serial
+      worker.postMessage({ id, operation, args })
+      jobs.set(id,{ resolve,reject })
+    })
+  }
   const versionKey = 'xingxuji:local-sqlite-revision'
   let currentVersion: string | null = null
-  let sqlite: Awaited<ReturnType<typeof memoryDatabase>> | undefined
   const readVersion = () => { try { return localStorage.getItem(versionKey) } catch { return null } }
   async function refresh() {
     const revision = readVersion()
-    if (sqlite && revision && currentVersion === revision) return
+    if (revision && currentVersion === revision) return
     const known = await files.read(filename)
-    const next = await memoryDatabase(known ? new Uint8Array(await known.arrayBuffer()) : undefined)
-    sqlite?.db.close()
-    sqlite = next
+    await request('open', known, schema)
     currentVersion = revision
-    if (!known) {
-      sqlite.db.run(schema)
-      await flush()
-    }
+    if (!known) await flush()
   }
   async function flush() {
-    await files.write(filename, new Blob([sqlite!.db.export()]))
+    await files.write(filename, await request<Blob>('export'))
     currentVersion = crypto.randomUUID()
     try { localStorage.setItem(versionKey,currentVersion) } catch {}
   }
   return {
     access: work => lockBrowserArchive(async () => { await refresh(); return work() }),
-    select: async (sql, params) => sqlite!.select(sql, params),
+    select: (sql, params) => request('select', sql, params),
     execute: async (sql, params) => { await write([{ sql, params: params ?? [] }]) },
     batch: write,
     async vacuum(path) {
-      sqlite!.db.run('PRAGMA wal_checkpoint(TRUNCATE)')
-      sqlite!.db.run('VACUUM')
-      await files.write(path, new Blob([sqlite!.db.export()]))
+      await files.write(path, await request<Blob>('vacuum'))
     },
   }
   async function write(items) {
-    const db = sqlite!.db
-    const before = db.export()
-    db.run('BEGIN IMMEDIATE')
+    await request('batch', items)
     try {
-      for (const item of items) db.run(item.sql, item.params)
-      db.run('COMMIT')
       await flush()
+      await request('checkpoint')
     } catch (error) {
-      db.close()
-      sqlite = await memoryDatabase(before)
+      await request('rollback').catch(() => {})
       throw error
     }
   }
@@ -146,7 +147,7 @@ export function openArchiveDb(): Promise<ArchiveDb> {
       : appStore.platform.native ? await mobileDb()
         : await portableDb()
     const migrate = async () => {
-      for (const [key,migration] of [['wanxiang_fields',wanxiangSchema],['essay_table',essaySchema]]) {
+      for (const [key,migration] of [['wanxiang_fields',wanxiangSchema],['essay_table',essaySchema],['performance_indexes',performanceSchema]]) {
         const applied = await backend.select('SELECT value FROM archive_meta WHERE key=?',[key])
         if (!applied.length) await backend.batch(migration.split(';').map(sql=>sql.trim())
           .filter(Boolean).map(sql=>({sql:sql+';',params:[]})))

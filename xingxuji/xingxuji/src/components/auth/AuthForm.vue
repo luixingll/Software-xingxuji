@@ -1,13 +1,14 @@
 <script setup>
 import { Orbit } from 'lucide-vue-next'
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { authenticate, cloudAuthAvailable } from '../../repository/index.ts'
+import { authenticate, cloudAuthAvailable } from '../../lib/supabase.js'
 import { passwordIsValid } from '../../lib/passwordRecovery.js'
-import RecoveryDialog from './RecoveryDialog.vue'
+
+const RecoveryDialog = defineAsyncComponent(() => import('./RecoveryDialog.vue'))
 
 const emit = defineEmits(['signed-in'])
-const props = defineProps({ stayOnPage: Boolean })
+const props = defineProps({ stayOnPage: Boolean, loginLabel: { type: String, default: '登录' } })
 const router = useRouter()
 const register = ref(false)
 const recover = ref(false)
@@ -63,7 +64,7 @@ async function submit() {
       <p v-if="message" class="status-success" role="status">{{ message }}</p>
       <p v-if="!cloudAuthAvailable" class="status-error" role="status">云端账号暂不可用。</p>
       <button type="submit" class="btn btn-primary login-submit" :disabled="busy || !cloudAuthAvailable">
-        {{ busy ? '正在处理…' : register ? '注册账号' : '登录' }}
+        {{ busy ? '正在处理…' : register ? '注册账号' : loginLabel }}
       </button>
     </form>
     <div class="login-switch">

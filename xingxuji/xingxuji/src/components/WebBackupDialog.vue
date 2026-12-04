@@ -17,6 +17,7 @@ const pending = shallowRef()
 const listError = ref('')
 const error = ref('')
 const notice = ref('')
+const progress = ref('')
 const cutoff = ref('')
 const archiveConfirmed = ref(false)
 
@@ -34,13 +35,14 @@ async function perform(fn) {
   busy.value = true
   error.value = ''
   notice.value = ''
+  progress.value = ''
   try { await fn() }
   catch (cause) { error.value = cause.message || '操作失败，请重试。' }
   finally { busy.value = false }
 }
 
 const download = () => perform(async () => {
-  const blob = await exportWebArchive()
+  const blob = await exportWebArchive(text => { progress.value = text })
   downloadBlob(blob, 'xingxuji_backup_' + localDate().replaceAll('-','') + '.zip')
   notice.value = '已导出迁移备份。'
 })
@@ -51,6 +53,7 @@ function chooseFile(event) {
   if (!file) return
   pending.value = undefined
   void perform(async () => {
+    progress.value = '正在解压并校验快照…'
     pending.value = { action:'import', label:file.name, data:{payload:await prepareWebZip(file)} }
   })
 }
@@ -106,7 +109,7 @@ const archive = () => {
         @update:model-value="archiveConfirmed = false" />
       <button class="btn btn-quiet justify-self-start" type="submit" :disabled="busy || !cutoff">{{ archiveConfirmed ? '确认归档' : '归档' }}</button>
     </form>
-    <p v-if="busy" role="status" class="muted">正在处理…</p>
+    <p v-if="busy" role="status" class="muted">{{ progress || '正在处理…' }}</p>
     <p v-else-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="status-error" role="alert">{{ error }}</p>
   </dialog>

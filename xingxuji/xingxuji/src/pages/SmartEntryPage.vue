@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Mic, MicOff } from 'lucide-vue-next'
+import { Mic, MicOff, Sparkles } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
 import ArchiveReviewFields from '../components/archive/ArchiveReviewFields.vue'
 import HabitEditor from '../components/habits/HabitEditor.vue'
@@ -186,7 +186,9 @@ function useNewHabit(habit) {
 
 <template>
   <div class="grid gap-4">
-    <PageHeader :title="route.meta.title" :show-back="!isNativeApp() && Boolean(route.meta.backTo)" shared-back
+    <PageHeader :eyebrow-icon="Sparkles" eyebrow-text="智能归档" :title="route.meta.title"
+      :subtitle="edit ? '核对识别结果，再确认存入。' : '写几句或说一段，整理成待办、打卡和生活记录。'"
+      :show-back="!isNativeApp() && Boolean(route.meta.backTo)" shared-back
       :back-to="route.meta.backTo" back-label="智能拾录">
       <template v-if="!edit" #actions><RouterLink :to="{name:'smart-entry-model'}" class="btn btn-quiet">模型管理</RouterLink></template>
     </PageHeader>

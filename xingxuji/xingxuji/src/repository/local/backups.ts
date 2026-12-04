@@ -1,6 +1,4 @@
-import { BlobReader, BlobWriter, TextReader, TextWriter, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
+import { BlobReader, TextReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
 import { appStore } from '../../stores/appStore.js'
 import { parseBackup } from '../../lib/backup.js'
 import { localDate } from '../../lib/dates.js'
@@ -13,20 +11,22 @@ import { activeArchiveId, archiveChanged, assertArchive, reloadLocalArchive, res
   runLocalWrite, writeState, writeStored } from './index'
 import { stamp, toStored } from './model'
 import { keepLocalPhotoOriginal, manifestPaths, photoDirectoryPath, photoTables, reconcilePhotoTrash, validPhotoFile, type PhotoFile } from './photoFiles'
+import { imageKitPhotoId } from '../../lib/imageKitIdentity.js'
 import { archiveFiles } from './platformFiles'
 import { mirrorSnapshot, validateBackupTarget } from './backupTarget'
 import { newestBackupFirst } from './backupNames'
+import { hashSnapshotBytes, readSnapshotDatabase, snapshotDigest } from './snapshotCompute'
 
 const appVersion = import.meta.env.VITE_APP_VERSION || '1.0.0'
 const backupName = /^(?:pre_restore_)?xingxuji_backup_\d{8}_\d{4}(?:_\d+)?\.zip$/
 const backupDir = 'backups'
-const maxInline = 300 * 1024 * 1024
 const maxDb = 300 * 1024 * 1024
 const maxManifest = 256 * 1024
 let currentSnapshot: Promise<BackupInfo> | null = null
 export type BackupMeta = {
   schema_version: number, app_version: string, created_at: string, device: string,
   counts: Record<string, number>, photo_files: number, db_bytes: number, checksum: string,
+  photo_mode?: 'references',
 }
 export type BackupInfo = { id: string, size: number, meta?: BackupMeta }
 interface Snapshot {
@@ -40,26 +40,6 @@ interface Snapshot {
 
 const nowWithOffset = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace(' ', 'T') + '+08:00'
 const summary = (records: Snapshot['records']) => Object.fromEntries(modules.map(name => [name, records[name].length]))
-const assertIntegrity = (db: Awaited<ReturnType<typeof memoryDatabase>>) => {
-  db.db.run('PRAGMA trusted_schema=OFF')
-  const result = db.select('PRAGMA integrity_check')
-  if (result.length !== 1 || Object.values(result[0])[0] !== 'ok') throw new Error('数据库完整性检查失败。')
-}
-
-async function digest(path: string) {
-  const input = await (await archiveFiles()).input(path)
-  if (!input) throw new Error('备份数据库不可读取。')
-  const hash = sha256.create()
-  const reader = input.readable.getReader()
-  try {
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      hash.update(value)
-    }
-    return bytesToHex(hash.digest())
-  } finally { reader.releaseLock() }
-}
 
 async function ensureBackupDirectory() {
   const files = await archiveFiles()
@@ -90,16 +70,6 @@ export async function findBackup(id: string) {
   return file
 }
 
-function sqlRows(db: Awaited<ReturnType<typeof memoryDatabase>>) {
-  const schema = db.select("SELECT value FROM archive_meta WHERE key='schema_version'")[0]?.value
-  if (Number(schema) !== schemaVersion) throw new Error('版本不同，需先升级。')
-  const hasEssays = db.select("SELECT name FROM sqlite_schema WHERE type='table' AND name='essay_record'").length
-  const records = Object.fromEntries(modules.map(name => [name, name==='essay_record' && !hasEssays
-    ? [] : db.select<StoredRow>(`SELECT * FROM "${name}"`)])) as Snapshot['records']
-  const photos = db.select<PhotoFile>('SELECT * FROM photo_files')
-  return { records, photos }
-}
-
 async function migrateReferencedPhotos() {
   const db = await openArchiveDb()
   const profile = activeArchiveId.value
@@ -125,9 +95,9 @@ export function backupNow({ preRestore = false, onProgress = (_: string) => {} }
 
 async function writeBackup({ preRestore, onProgress }: { preRestore: boolean, onProgress: (progress: string) => void }): Promise<BackupInfo> {
   const names = await ensureBackupDirectory()
-  await validateBackupTarget()
+  if (!preRestore) await validateBackupTarget()
   const db = await openArchiveDb()
-  await migrateReferencedPhotos()
+  if (preRestore) await migrateReferencedPhotos()
   await reconcilePhotoTrash()
   const files = await archiveFiles()
   const temp = '.archive-tmp/' + crypto.randomUUID() + '.db'
@@ -141,38 +111,26 @@ async function writeBackup({ preRestore, onProgress }: { preRestore: boolean, on
   onProgress('正在生成快照…')
   try {
     await db.vacuum(temp)
-    let snapshot = await files.read(temp)
-    if (!snapshot || snapshot.size > maxDb) throw new Error('无法读取快照数据库，或数据库超过 300 MB。')
-    const sql = await memoryDatabase(new Uint8Array(await snapshot.arrayBuffer()))
-    let records, photos
-    try {
-      assertIntegrity(sql)
-      if (!keepLocalPhotoOriginal) {
-        sql.db.run('UPDATE photo_files SET original=NULL')
-        snapshot = new Blob([sql.db.export()])
-        await files.write(temp,snapshot)
-      }
-      ;({ records, photos } = sqlRows(sql))
-    } finally { sql.db.close() }
-    const photosToZip = photos.filter(validPhotoFile).flatMap(manifestPaths)
-    const photoSizes: number[] = []
-    for (const photo of photosToZip) {
-      const size = await readBackupSize(photo)
-      if (!size) throw new Error('快照中的照片已丢失，请检查本机档案。')
-      photoSizes.push(size)
-    }
+    const dbBytes = await readBackupSize(temp)
+    if (!dbBytes || dbBytes > maxDb) throw new Error('无法读取快照数据库，或数据库超过 300 MB。')
+    const rows = await db.select<{ name: string, count: number }>(modules.map(table => `SELECT '${table}' AS name,count(*) AS count FROM "${table}"`).join(' UNION ALL '))
+    const photos = preRestore ? await db.select<PhotoFile>('SELECT * FROM photo_files') : []
+    const photosToZip: string[] = []
+    for (const photo of photos.filter(validPhotoFile).flatMap(manifestPaths)) if (await readBackupSize(photo)) photosToZip.push(photo)
+    onProgress('正在校验快照文件…')
+    const checksum = await snapshotDigest(temp,async () => (await files.input(temp))!.readable)
     const meta: BackupMeta = { schema_version: schemaVersion, app_version: appVersion, created_at: time,
       device: appStore.platform.desktop ? 'tauri' : appStore.platform.native ? 'capacitor' : 'browser',
-      counts: summary(records), photo_files: photosToZip.length, db_bytes: snapshot.size, checksum: await digest(temp) }
-    onProgress('正在打包照片…')
-    const total = photoSizes.reduce((sum, size) => sum + size, snapshot.size)
-    if (total >= maxInline && appStore.platform.desktop) {
+      counts: Object.fromEntries(rows.map(row => [row.name,row.count])), photo_files: photosToZip.length,
+      db_bytes: dbBytes, checksum, photo_mode:'references' }
+    onProgress('正在打包快照…')
+    if (appStore.platform.desktop) {
       const { invoke } = await import('@tauri-apps/api/core')
       await files.write(staging, new Blob())
       await invoke('archive_stream_zip', { database: temp, photos: photosToZip, target: staging, meta: JSON.stringify(meta) })
-    } else await packSnapshot(staging,temp,photosToZip,meta,total >= maxInline && appStore.platform.native,onProgress)
+    } else await packSnapshot(staging,temp,photosToZip,meta,onProgress)
     await files.move(staging, path)
-    await mirrorSnapshot(id)
+    if (!preRestore) await mirrorSnapshot(id)
     const published = (await files.list(backupDir)).filter(name => backupName.test(name) && name.startsWith('pre_restore_') === preRestore)
     published.sort(newestBackupFirst)
     for (const obsolete of published.slice(preRestore ? 3 : 8)) await files.remove(backupDir + '/' + obsolete)
@@ -183,14 +141,14 @@ async function writeBackup({ preRestore, onProgress }: { preRestore: boolean, on
   }
 }
 
-async function packSnapshot(staging, temp, photos, meta, stream, onProgress) {
+async function packSnapshot(staging, temp, photos, meta, onProgress) {
   const files = await archiveFiles()
-  const writer = stream ? await files.output(staging) : new BlobWriter('application/zip')
-  const zip = new ZipWriter(writer, { useWebWorkers: false })
+  const zip = new ZipWriter(await files.output(staging))
   try {
     const database = await files.input(temp)
     if (!database) throw new Error('快照数据库已丢失。')
-    await zip.add('xingxuji.db', database.readable, { uncompressedSize: database.size, level: 1 })
+    await zip.add('xingxuji.db', database.readable, { uncompressedSize: database.size,
+      onprogress: written => onProgress(`正在打包快照 ${Math.floor(100 * written / database.size)}%…`) })
     for (const [index, photo] of photos.entries()) {
       const input = await files.input(photo)
       if (!input) throw new Error('照片无法打包。')
@@ -199,7 +157,6 @@ async function packSnapshot(staging, temp, photos, meta, stream, onProgress) {
     }
     await zip.add('meta.json', new TextReader(JSON.stringify(meta)), { level: 0 })
   } finally { await zip.close() }
-  if (writer instanceof BlobWriter) await files.write(staging, await writer.getData())
 }
 
 export async function weeklyBackup() {
@@ -236,13 +193,13 @@ function validateMeta(meta: BackupMeta) {
 
 async function readEntry(entry, max: number) {
   if (!entry || entry.directory || entry.encrypted || entry.uncompressedSize > max) throw new Error('文件不是有效的星序集备份包。')
-  const bytes = await entry.getData(new Uint8ArrayWriter(), { checkSignature: true, useWebWorkers: false })
+  const bytes = await entry.getData(new Uint8ArrayWriter(), { checkSignature: true })
   if (bytes.length > max || bytes.length !== entry.uncompressedSize) throw new Error('备份文件的长度无效。')
   return bytes
 }
 
 export async function inspectBackup(blob: Blob): Promise<Snapshot> {
-  const zip = new ZipReader(new BlobReader(blob), { useWebWorkers: false })
+  const zip = new ZipReader(new BlobReader(blob))
   try {
     const files = new Map()
     const entries = await zip.getEntries()
@@ -257,7 +214,7 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
     const meta = validateMeta(JSON.parse(new TextDecoder().decode(content)))
     const portable = !files.has('xingxuji.db') && files.has('records.json')
     const bytes = await readEntry(files.get(portable ? 'records.json' : 'xingxuji.db'), maxDb)
-    if (bytes.length !== meta.db_bytes || bytesToHex(sha256(bytes)) !== meta.checksum) throw new Error('备份校验失败，文件可能已损坏。')
+    if (bytes.length !== meta.db_bytes || await hashSnapshotBytes(bytes) !== meta.checksum) throw new Error('备份校验失败，文件可能已损坏。')
     let records, photos
     let bindings: Entity[] = []
     if (portable) {
@@ -271,6 +228,7 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
       const localPhoto = image => {
         if (!image?.path) return image
         const [,id,name] = image.path.split('/')
+        if (imageKitPhotoId(image.path)) return { ...image, path:`demo/${id}/${name}` }
         return hashes.has(id+'/'+name) ? { ...image,url:'',path:`demo/${id}/${name}` } : null
       }
       const localList = images => Array.isArray(images) ? images.map(localPhoto).filter(Boolean) : []
@@ -300,14 +258,9 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
         for (const row of source.contacts ?? []) include('contacts',row)
       }
     } else {
-      const database = await memoryDatabase(bytes)
-      try {
-        const suspicious = database.select("SELECT name FROM sqlite_schema WHERE type IN ('trigger','view') OR (type='table' AND upper(sql) LIKE 'CREATE VIRTUAL%')")
-        if (suspicious.length) throw new Error('备份数据库结构无效。')
-        assertIntegrity(database)
-        ;({ records, photos } = sqlRows(database))
-        bindings = database.select('SELECT * FROM sync_binding')
-      } finally { database.db.close() }
+      const database = await readSnapshotDatabase<{ version: number, records: Snapshot['records'], photos: PhotoFile[], bindings: Entity[] }>(bytes)
+      if (database.version !== schemaVersion) throw new Error('版本不同，需先升级。')
+      ;({ records, photos, bindings } = database)
     }
     for (const table of modules) records[table].forEach(row => validStoredRow(table, row))
     const counts = summary(records)
@@ -315,11 +268,13 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
     if (!records.profiles.length || records.profiles.filter(row => row.is_active === 1).length !== 1) throw new Error('备份缺少有效的本地档案。')
     const profileIds = new Set(records.profiles.map(row => row.uuid))
     const paths = photos.flatMap(manifestPaths)
+    const includedPaths = [...files.keys()].filter(path => photoDirectoryPath.test(path))
+    const referencedPaths = new Set(paths)
     if (modules.some(table => records[table].some(row => !profileIds.has(row.profile_id)))
       || photos.some(photo => !validPhotoFile(photo) || !profileIds.has(photo.profile_id))
-      || new Set(paths).size !== paths.length || paths.length !== meta.photo_files
-      || paths.length !== [...files.keys()].filter(path => photoDirectoryPath.test(path)).length
-      || paths.some(path => !files.has(path) || files.get(path).uncompressedSize > photoMaxBytes)) {
+      || referencedPaths.size !== paths.length || includedPaths.length !== meta.photo_files
+      || (meta.photo_mode !== 'references' && includedPaths.length !== paths.length)
+      || includedPaths.some(path => !referencedPaths.has(path) || files.get(path).uncompressedSize > photoMaxBytes)) {
       throw new Error('备份照片清单与文件不一致。')
     }
     return { meta, records, photos, zip, files, bindings }
@@ -341,15 +296,10 @@ export async function stageCloudSnapshot(id: string, staging: string) {
     let bytes
     try { db.db.run('UPDATE photo_files SET original=NULL'); bytes = db.db.export() }
     finally { db.db.close() }
-    const thumbs = snapshot.photos.flatMap(photo=>manifestPaths({...photo,original:null}))
-    const meta = { ...snapshot.meta,photo_files:thumbs.length,db_bytes:bytes.length,checksum:bytesToHex(sha256(bytes)) }
-    const zip = new ZipWriter(await (await archiveFiles()).output(staging),{useWebWorkers:false})
+    const meta = { ...snapshot.meta,photo_mode:'references',photo_files:0,db_bytes:bytes.length,checksum:await hashSnapshotBytes(bytes) }
+    const zip = new ZipWriter(await (await archiveFiles()).output(staging))
     try {
       await zip.add('xingxuji.db',new BlobReader(new Blob([bytes])),{level:1})
-      for (const path of thumbs) {
-        const thumb = await readEntry(snapshot.files.get(path),30_000)
-        await zip.add(path,new BlobReader(new Blob([thumb])),{level:0})
-      }
       await zip.add('meta.json',new TextReader(JSON.stringify(meta)),{level:0})
     } finally { await zip.close() }
   } finally { await snapshot.zip.close() }
@@ -370,6 +320,7 @@ export async function browseBackup(blob: Blob, filter = '', module?: ModuleName)
 async function restoreFiles(snapshot: Snapshot, photos: PhotoFile[]) {
   const files = await archiveFiles()
   for (const photo of photos) for (const path of manifestPaths(photo)) {
+    if (snapshot.meta.photo_mode === 'references' && !snapshot.files.has(path)) continue
     const bytes = await readEntry(snapshot.files.get(path), path.endsWith('_thumb.webp') ? thumbnailOptions.maxBytes : photoMaxBytes)
     const header = new TextDecoder().decode(bytes.slice(0, 12))
     if (!header.startsWith('RIFF') || header.slice(8) !== 'WEBP') throw new Error('备份中包含损坏的照片。')
@@ -379,16 +330,26 @@ async function restoreFiles(snapshot: Snapshot, photos: PhotoFile[]) {
 
 async function insertManifest(tx, photo: PhotoFile) {
   await tx.execute('INSERT INTO photo_files(profile_id,kind,ref_id,uuid,original,thumbnail,thumb_dirty,deleted_at) VALUES(?,?,?,?,?,?,?,?)',
-    [photo.profile_id, photo.kind, photo.ref_id, photo.uuid, photo.original, photo.thumbnail, 1, photo.deleted_at])
+    [photo.profile_id, photo.kind, photo.ref_id, photo.uuid, photo.original, photo.thumbnail, photo.thumb_dirty, photo.deleted_at])
 }
 
-const restorablePhoto = (photo: PhotoFile) => keepLocalPhotoOriginal ? photo : { ...photo,original:null }
+async function restorablePhotos(snapshot: Snapshot, chosen: PhotoFile[]) {
+  const photos: PhotoFile[] = []
+  for (const photo of chosen) {
+    const paths = manifestPaths(photo)
+    const available = path => Boolean(path && (snapshot.files.has(path)))
+    const original = keepLocalPhotoOriginal && photo.original && (available(paths[0]) || await readBackupSize(paths[0])) ? photo.original : null
+    const thumb = paths.at(-1)
+    photos.push({ ...photo,original,thumb_dirty:available(thumb) || (thumb && await readBackupSize(thumb)) ? 1 : 0 })
+  }
+  return photos
+}
 
 async function replaceSnapshot(snapshot: Snapshot, rollback = false) {
   const db = await openArchiveDb()
   const files = await archiveFiles()
   const previous = await db.select<PhotoFile>('SELECT * FROM photo_files')
-  const photos = snapshot.photos.map(restorablePhoto)
+  const photos = await restorablePhotos(snapshot,snapshot.photos)
   await restoreFiles(snapshot, photos)
   await db.transaction(async tx => {
     await tx.execute('DELETE FROM sync_binding')
@@ -453,7 +414,7 @@ async function mergeSnapshots(staged: Snapshot[]) {
         accepted.push({ table, row: { ...row, profile_id: profile, recovered_at: stamp(), sync_state: state } })
       }
     }
-    const selectedPhotos = snapshot.photos.filter(photo => !photo.deleted_at && added.has(photo.ref_id)).map(restorablePhoto)
+    const selectedPhotos = await restorablePhotos(snapshot,snapshot.photos.filter(photo => !photo.deleted_at && added.has(photo.ref_id)))
     await restoreFiles(snapshot, selectedPhotos)
     photos.push(...selectedPhotos.map(photo => ({ ...photo, profile_id: profile })))
   }

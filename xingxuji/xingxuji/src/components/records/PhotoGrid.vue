@@ -1,7 +1,8 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import Lightbox from './Lightbox.vue'
+import OriginalPhoto from './OriginalPhoto.vue'
 import { safeImageUrl } from './recordKinds.js'
 import { appStore } from '../../stores/appStore.js'
 
@@ -11,6 +12,7 @@ const props = defineProps({
   colsMobile: { type: Number, default: 2 },
   colsDesktop: { type: Number, default: 3 },
   openOnHold: Boolean,
+  preview: Boolean,
 })
 const emit = defineEmits(['image-error'])
 
@@ -26,16 +28,29 @@ const photos = computed(() => props.images.flatMap((image) => {
   const url = photo.managed && localUrl.test(photo.url) ? photo.url : displayUrl(photo.url)
   if (!url && !photo.path) return []
   return [{ url, path: photo.path, loadOriginal: typeof photo.loadOriginal === 'function' ? photo.loadOriginal : undefined,
-    caption: typeof photo.caption === 'string' ? photo.caption : '' }]
+    imageKit:Boolean(photo.imageKit), caption: typeof photo.caption === 'string' ? photo.caption : '' }]
 }))
-const shown = computed(() => photos.value.slice(0, Math.max(1, Math.trunc(props.max) || 3)))
+const desktop = ref(false)
+const mobileCols = computed(() => Math.max(1, Math.trunc(props.colsMobile) || 2))
+const desktopCols = computed(() => Math.max(1, Math.trunc(props.colsDesktop) || 3))
+const maxPhotos = computed(() => Math.max(1, Math.trunc(props.max) || 3))
+const shown = computed(() => photos.value.slice(0, props.preview
+  ? desktop.value ? Math.min(desktopCols.value,maxPhotos.value) : mobileCols.value
+  : maxPhotos.value))
 const hiddenCount = computed(() => photos.value.length - shown.value.length)
 const columns = computed(() => ({
-  '--photo-cols-mobile': Math.max(1, Math.trunc(props.colsMobile) || 2),
-  '--photo-cols-desktop': Math.max(1, Math.trunc(props.colsDesktop) || 3),
+  '--photo-cols-mobile': mobileCols.value,
+  '--photo-cols-desktop': desktopCols.value,
 }))
 
+let breakpoint
+const updateBreakpoint = () => { desktop.value = Boolean(breakpoint?.matches) }
+
 const failed = ref(new Set())
+const tiles = ref([])
+const visibleTiles = ref(new Set())
+const viewportOnly = typeof IntersectionObserver !== 'undefined'
+let observer
 const selected = ref(null)
 let opener = null
 let holdTimer
@@ -69,7 +84,28 @@ function openContext(index, event) {
   event.preventDefault()
   openPhoto(index, event.currentTarget)
 }
-onBeforeUnmount(clearHold)
+onMounted(() => {
+  breakpoint = window.matchMedia?.('(min-width: 48rem)')
+  breakpoint?.addEventListener?.('change',updateBreakpoint)
+  updateBreakpoint()
+  if (!viewportOnly) return
+  observer = new IntersectionObserver(entries => {
+    const visible = new Set(visibleTiles.value)
+    for (const { target,isIntersecting } of entries) {
+      if (isIntersecting) visible.add(target.dataset.photoIndex)
+      else visible.delete(target.dataset.photoIndex)
+    }
+    visibleTiles.value = visible
+  })
+  for (const element of tiles.value) observer.observe(element)
+})
+watchEffect(() => {
+  const elements = [...tiles.value]
+  if (!observer) return
+  observer.disconnect()
+  for (const element of elements) observer.observe(element)
+},{ flush:'post' })
+onBeforeUnmount(() => { clearHold(); observer?.disconnect(); breakpoint?.removeEventListener?.('change',updateBreakpoint) })
 
 async function closePhoto() {
   selected.value = null
@@ -94,18 +130,20 @@ watch(photos, (next) => {
 </script>
 
 <template>
-  <div v-if="photos.length" class="photo-grid grid grid-cols-2 md:grid-cols-3 gap-2 w-full min-w-0 relative"
-    :style="columns" role="group" aria-label="照片">
-    <div v-for="(image, index) in shown" :key="`${image.path || image.url}-${index}`"
-      class="photo-tile aspect-[4/3] rounded-lg overflow-hidden bg-gray-100">
-      <button type="button" class="photo-button relative block h-full w-full" :class="{ 'photo-hold': openOnHold }"
+  <div v-if="photos.length" class="photo-grid grid gap-2 w-full min-w-0 relative overflow-hidden"
+    :class="{ 'photo-preview': preview }" :style="columns" role="group" :aria-label="preview ? `${photos.length} 张照片` : '照片'">
+    <div v-for="(image, index) in shown" :key="`${image.path || image.url}-${index}`" ref="tiles" :data-photo-index="index"
+      class="photo-tile aspect-[4/3] rounded-lg overflow-hidden relative min-w-0">
+      <OriginalPhoto v-if="!preview" :photo="image" :active="!viewportOnly || visibleTiles.has(String(index))" :label="image.caption || `照片 ${index + 1}`" @show="openPhoto(index,$event)" />
+      <button v-else type="button" class="photo-button relative block h-full w-full" :class="{ 'photo-hold': openOnHold }"
         :aria-label="hiddenCount && index === shown.length - 1
           ? `查看第 ${index + 1} 张及其余 ${hiddenCount} 张照片` : `查看第 ${index + 1} 张照片`"
         :aria-description="image.caption || undefined" @click="openPhoto(index, $event.currentTarget)"
         @pointerdown="startHold(index, $event)" @pointermove="moveHold" @pointerup="clearHold" @pointerleave="clearHold"
         @pointercancel="clearHold" @contextmenu="openContext(index, $event)">
-        <img v-if="image.url && !failed.has(image.url)" :src="image.url" :alt="image.caption || `照片 ${index + 1}`"
-          class="w-full h-full object-cover block" loading="lazy" decoding="async" :fetchpriority="index === 0 ? 'high' : 'auto'" referrerpolicy="no-referrer"
+        <img v-if="image.url && !failed.has(image.url) && (!viewportOnly || visibleTiles.has(String(index)))" :src="image.url" :alt="image.caption || `照片 ${index + 1}`"
+          class="w-full h-full object-cover block" loading="lazy" decoding="async"
+          :referrerpolicy="image.imageKit ? 'origin' : 'no-referrer'"
           @error="failPhoto(image)" />
         <span v-else class="photo-unavailable grid h-full w-full place-items-center" aria-hidden="true"><ImageOff /></span>
         <span v-if="hiddenCount && index === shown.length - 1" class="photo-more" aria-hidden="true">+{{ hiddenCount }}</span>
@@ -118,7 +156,7 @@ watch(photos, (next) => {
 
 <style scoped>
 .photo-grid { grid-template-columns: repeat(var(--photo-cols-mobile), minmax(0, 1fr)); }
-.photo-tile { background: var(--surface-alt, #f3f4f6); }
+.photo-tile { background: var(--bg-elevated, var(--surface-alt)); }
 .photo-button:focus-visible { outline: 0.16rem solid var(--accent); outline-offset: -0.16rem; }
 .photo-hold { -webkit-touch-callout: none; touch-action: manipulation; }
 .photo-unavailable { color: var(--muted); }

@@ -27,8 +27,8 @@ export function wishTime(wish, today = localDate()) {
 }
 
 export function coverImages(wish) {
-  if (!wish?.cover_path) return []
-  return normalizePhotoImages([{ path: wish.cover_path, caption: '' }])
+  if (!wish?.cover_path && !wish?.cover_url) return []
+  return normalizePhotoImages([{ path: wish.cover_path, url:wish.cover_url,fileId:wish.cover_file_id,caption: '' }])
 }
 
 export function cleanWish(draft, photos) {
@@ -44,7 +44,8 @@ export function cleanWish(draft, photos) {
   return { title, category: draft.category, priority: draft.priority, description,
     time_type: targetMonth ? 'dated' : 'someday', target_month: targetMonth,
     ...(Object.hasOwn(draft,'target_calendar') ? { target_calendar: targetMonth ? draft.target_calendar : null } : {}),
-    cover_path: cover?.path ?? null, cover_url: cover?.url || null }
+    cover_path: cover?.path ?? null, cover_url: cover?.url || null,
+    ...(cover?.fileId ? { cover_file_id:cover.fileId } : {}) }
 }
 
 export function cleanWishLog(content, photos, allowEmpty) {

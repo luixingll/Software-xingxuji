@@ -6,9 +6,9 @@ import { diaryMoods, diaryWeathers, diaryWeekday } from '../../lib/diary.js'
 import { diaryWeatherIcons } from './diaryIcons.js'
 import DiaryHighlight from './DiaryHighlight.vue'
 
-const props = defineProps({ entry: { type: Object, required: true }, term: { type: String, default: '' }, busy: Boolean })
-const emit = defineEmits(['edit','archive','remove'])
-const { photoView, images, refreshExpiredPhoto } = useRecordPhotos(() => ({ kind: 'diary', images: props.entry.images }), true)
+const props = defineProps({ entry: { type: Object, required: true }, term: { type: String, default: '' }, busy: Boolean, detail: Boolean })
+const emit = defineEmits(['view','edit','archive','remove'])
+const { photoView, images, refreshExpiredPhoto } = useRecordPhotos(() => ({ kind: 'diary', images: props.entry.images }), true,()=>props.detail)
 </script>
 
 <template>
@@ -22,16 +22,16 @@ const { photoView, images, refreshExpiredPhoto } = useRecordPhotos(() => ({ kind
       </span>
     </div>
     <h3>
-      <button class="diary-card-open diary-touch" type="button" :disabled="busy" :aria-label="`编辑 ${entry.entry_date} 日记`"
-        @click="emit('edit', entry.entry_date)">
+      <template v-if="detail">{{ entry.title || entry.entry_date }}</template>
+      <button v-else class="diary-card-open diary-touch" type="button" :disabled="busy" :aria-label="`查看 ${entry.entry_date} 日记`"
+        @click="emit('view', entry.entry_date)">
         <span><DiaryHighlight :text="entry.title || entry.entry_date" :term="term" /></span>
         <ArrowUpRight :size="18" aria-hidden="true" />
       </button>
     </h3>
-    <p v-if="entry.excerpt" class="diary-card-excerpt muted"><DiaryHighlight :text="entry.excerpt" :term="term" /></p>
-    <div v-if="images.length" class="diary-card-interactive">
-      <PhotoGrid :images="images" :max="3" open-on-hold @image-error="refreshExpiredPhoto" />
-    </div>
+    <p v-if="detail && entry.content" class="whitespace-pre-wrap break-words">{{ entry.content }}</p>
+    <p v-else-if="entry.excerpt" class="diary-card-excerpt muted"><DiaryHighlight :text="entry.excerpt" :term="term" /></p>
+    <PhotoGrid v-if="images.length" class="diary-card-interactive" :images="images" :preview="!detail" :max="Infinity" @image-error="refreshExpiredPhoto" />
     <ul v-if="entry.tags.length" class="diary-tags muted" aria-label="标签">
       <li v-for="tag in entry.tags" :key="tag" class="tag">{{ tag }}</li>
     </ul>

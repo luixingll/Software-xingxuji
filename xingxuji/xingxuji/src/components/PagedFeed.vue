@@ -1,5 +1,4 @@
 <script setup>
-import { useVirtualList } from '@vueuse/core'
 import { computed, onBeforeUnmount, ref, shallowReactive, watch } from 'vue'
 import { PAGE_SIZE } from '../lib/paging.js'
 import LoadState from './LoadState.vue'
@@ -20,16 +19,48 @@ const heights = shallowReactive(new Map())
 const failures = shallowReactive(new Map())
 const requested = new Set()
 const sentinel = ref()
+const container = ref()
+const scrollTop = ref(0)
+const viewportHeight = ref(0)
 const lastPage = ref(1)
 const pending = ref(false)
-const isVirtual = computed(() => props.total > 200)
-const indices = computed(() => isVirtual.value ? Array.from({ length: props.total }, (_, index) => index) : [])
+const isVirtual = computed(() => props.total > 50)
 const simple = computed(() => Array.from({ length: lastPage.value }, (_, index) => pages.get(index + 1) ?? []).flat())
 const lastAvailable = computed(() => Math.max(1, Math.ceil(props.total / PAGE_SIZE)))
-const { list, containerProps, wrapperProps } = useVirtualList(indices, {
-  itemHeight: index => heights.get(index) ?? props.estimate,
-  overscan: 4,
+const measured = computed(() => {
+  let delta = 0
+  return [...heights.entries()].sort(([a],[b]) => a-b).map(([index,height]) => {
+    delta += height - props.estimate
+    return { index,delta }
+  })
 })
+function offsetAt(index) {
+  const sizes = measured.value
+  let low = 0, high = sizes.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (sizes[mid].index < index) low = mid + 1
+    else high = mid
+  }
+  return index * props.estimate + (sizes[low-1]?.delta ?? 0)
+}
+function indexAt(offset) {
+  let low = 0, high = props.total
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (offsetAt(mid+1) <= offset) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+const start = computed(() => Math.max(0,indexAt(scrollTop.value) - 3))
+const list = computed(() => {
+  if (!isVirtual.value) return []
+  const end = Math.min(props.total,indexAt(scrollTop.value + (viewportHeight.value || props.estimate * 3)) + 4)
+  return Array.from({ length:Math.max(0,end-start.value) }, (_,i) => start.value+i)
+})
+const wrapperStyle = computed(() => ({ paddingTop:`${offsetAt(start.value)}px`,
+  paddingBottom:`${offsetAt(props.total)-offsetAt((list.value.at(-1) ?? -1)+1)}px` }))
 let generation = 0
 let observer
 let resize
@@ -66,7 +97,7 @@ async function fetchPage(number) {
     pages.set(number, result.rows)
     if (!isVirtual.value && number === lastPage.value + 1) lastPage.value = number
     if (isVirtual.value && pages.size > 5) {
-      const first = pageOf(list.value[0]?.index ?? 0)
+      const first = pageOf(list.value[0] ?? 0)
       const furthest = [...pages.keys()].sort((a,b) => Math.abs(b-first)-Math.abs(a-first)).at(0)
       pages.delete(furthest)
     }
@@ -84,7 +115,7 @@ function updateScroll() {
   if (scrollFrame) return
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = undefined
-    containerProps.onScroll()
+    if (container.value) scrollTop.value = container.value.scrollTop
   })
 }
 
@@ -100,10 +131,20 @@ watch([() => props.first, () => props.resetKey, isVirtual], ([rows]) => {
   lastPage.value = 1
   pending.value = false
 }, { immediate: true })
+watch(container, (element, _, onCleanup) => {
+  if (!element) return
+  const measure = () => { viewportHeight.value = element.clientHeight; updateScroll() }
+  measure()
+  if (typeof ResizeObserver === 'undefined') return
+  const sizeObserver = new ResizeObserver(measure)
+  sizeObserver.observe(element)
+  onCleanup(() => sizeObserver.disconnect())
+}, { flush:'post' })
+watch(() => props.resetKey, () => { if (container.value) container.value.scrollTop = scrollTop.value = 0 })
 watch(list, visible => {
   if (!isVirtual.value) return
-  for (const number of new Set(visible.map(row => pageOf(row.index)))) void fetchPage(number)
-}, { flush: 'post' })
+  for (const number of new Set(visible.map(pageOf))) void fetchPage(number)
+}, { immediate:true,flush: 'post' })
 watch(sentinel, element => {
   observer?.disconnect()
   if (!element || typeof IntersectionObserver === 'undefined') return
@@ -123,10 +164,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="isVirtual" :ref="containerProps.ref" :style="containerProps.style" class="virtual-feed"
+  <div v-if="isVirtual" ref="container" class="virtual-feed"
     tabindex="0" aria-label="记录列表，可滚动查看更多" @scroll.passive="updateScroll">
-    <component :is="tag" v-bind="wrapperProps" class="virtual-feed-list">
-      <component :is="rowTag" v-for="{ index } in list" :key="index" :ref="node => observeRow(node,index)"
+    <component :is="tag" :style="wrapperStyle" class="virtual-feed-list">
+      <component :is="rowTag" v-for="index in list" :key="index" :ref="node => observeRow(node,index)"
         :class="['virtual-feed-row',rowClass]" :data-virtual-index="index" :aria-posinset="index + 1" :aria-setsize="total">
         <slot v-if="rowAt(index)" :row="rowAt(index)" :index="index" />
         <LoadState v-else-if="failures.has(pageOf(index))" state="error" :message="failures.get(pageOf(index))" @retry="retry(pageOf(index))" />
@@ -150,8 +191,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.virtual-feed { height:min(68vh, 42rem); min-height:14rem; overscroll-behavior-y:contain; }
-.virtual-feed-list { list-style:none; padding:0; }
+.virtual-feed { height:min(68vh, 42rem); min-height:14rem; overflow:auto; overscroll-behavior-y:contain; }
+.virtual-feed-list { list-style:none; margin:0; padding:0; }
 .virtual-feed-row { min-width:0; padding-block-end:.55rem; display:flow-root; }
 .virtual-feed-placeholder { background:var(--surface-alt); border-radius:.65rem; }
 .feed-more { display:flex; justify-content:center; padding:.6rem 0; }

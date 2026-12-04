@@ -55,7 +55,7 @@ async function submit() {
       <label class="field">正文<textarea v-model="content" rows="8" maxlength="20000" required autofocus /></label>
       <DatePickerWithCalendar v-model="day" v-model:details="calendar" label="记录日期" required />
       <label class="field">标签<input v-model="tags" placeholder="用逗号分隔" /></label>
-      <PhotoUploader ref="upload" kind="essay" :record-id="id" :images="photos" :limit="9" heading="随笔照片"
+      <PhotoUploader ref="upload" kind="essay" :record-id="id" :images="photos" :limit="6" heading="随笔照片"
         :disabled="pending" @busy="uploading=$event" />
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
       <footer class="flex justify-end gap-2">

@@ -6,14 +6,15 @@ import {
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
 import ChartPanel from '../components/LazyChartPanel.js'
-import DatePickerWithCalendar from '../components/DatePickerWithCalendar.vue'
+import RecordDateFilter from '../components/records/RecordDateFilter.vue'
 import ReminderSettings from '../components/study/ReminderSettings.vue'
 import StudyTimerPanel from '../components/study/StudyTimerPanel.vue'
 import StudyTaskGroups from '../components/tasks/StudyTaskGroups.vue'
 import { useFeedback } from '../components/study/useFeedback.js'
 import { useStudyTimer } from '../components/study/useStudyTimer.js'
 import { focusStatistics, listFocusGroups, saveEntry, setArchived, subscribeEntries } from '../repository/index.ts'
-import { RECORD_TIME_ZONE, recentRecordRange } from '../lib/dates.js'
+import { RECORD_TIME_ZONE } from '../lib/dates.js'
+import { wanxiangRange } from '../lib/wanxiang.js'
 import { formatAccountDuration } from '../repository/index.ts'
 
 defineOptions({ name: 'StudyPage' })
@@ -34,8 +35,12 @@ const history = ref([])
 const historyCount = ref(0)
 const loadingHistory = ref(false)
 const historyChanges = reactive(new Set())
-const filters = reactive({ search: '', ...recentRecordRange(), archive: 'active' })
-const applied = reactive({ search: '', dateFrom: filters.dateFrom, dateTo: filters.dateTo })
+const filters = reactive({ search: '', archive: 'active' })
+const period = ref('month')
+const month = ref('')
+const range = computed(() => wanxiangRange(period.value,month.value))
+const applied = reactive({ search: '', ...range.value })
+const historyKey = computed(() => JSON.stringify([filters.archive,applied.search,applied.dateFrom,applied.dateTo]))
 const chartLabels = computed(() => stats.value?.weekTrend.map(({ date }) => date.slice(5).replace('-', '/')) ?? [])
 const chartSeconds = computed(() => stats.value?.weekTrend.map(({ durationSec }) => durationSec) ?? [])
 const sessionClock = new Intl.DateTimeFormat('zh-CN', {
@@ -82,26 +87,16 @@ async function loadHistory() {
 }
 
 function applyHistoryFilters() {
-  if (filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) {
-    historyError.value = '结束日期须晚于或等于起始日期。'
-    return
-  }
+  clearTimeout(historySearchTimer)
   Object.assign(applied, {
     search: filters.search.trim(),
-    dateFrom: filters.dateFrom || null,
-    dateTo: filters.dateTo || null,
+    ...range.value,
   })
   void loadHistory()
 }
 
 function changeHistoryArchive() {
   void loadHistory()
-}
-
-function showAllHistoryDates() {
-  filters.dateFrom = ''
-  filters.dateTo = ''
-  applyHistoryFilters()
 }
 
 async function moveHistory(id, isArchived) {
@@ -147,6 +142,7 @@ watch(() => filters.search, () => {
   clearTimeout(historySearchTimer)
   historySearchTimer = setTimeout(applyHistoryFilters, 300)
 })
+watch(range,applyHistoryFilters)
 onUnmounted(() => clearTimeout(historySearchTimer))
 onMounted(connectUpdates)
 onUnmounted(disconnectUpdates)
@@ -213,18 +209,17 @@ onUnmounted(disconnectUpdates)
       </header>
       <form class="history-filters" @submit.prevent="applyHistoryFilters">
         <label>搜索<input v-model="filters.search" class="field" maxlength="100" placeholder="任务、科目或备注" /></label>
-        <DatePickerWithCalendar v-model="filters.dateFrom" label="起始日期" />
-        <DatePickerWithCalendar v-model="filters.dateTo" label="结束日期" />
         <div class="history-filter-actions">
           <button class="btn btn-primary" type="submit"><Search :size="16" /> 查询</button>
-          <button class="btn btn-quiet" type="button" @click="showAllHistoryDates">全部日期</button>
         </div>
+        <RecordDateFilter v-model:period="period" v-model:month="month" class="history-period" />
       </form>
       <LoadState v-if="historyError" state="error" :message="historyError" @retry="loadHistory" />
       <LoadState v-else-if="loadingHistory && !history.length" state="loading" />
       <p v-else-if="!history.length" class="empty-state">暂无符合条件的专注记录</p>
-      <PagedFeed v-else tag="ul" row-tag="li" list-class="history-list" row-class="history-row"
-        :first="history" :total="historyCount" :load-page="loadHistoryPage" :estimate="140">
+      <div v-else class="history-viewport" tabindex="0" aria-label="专注记录列表">
+      <PagedFeed tag="ul" row-tag="li" list-class="history-list" row-class="history-row"
+        :first="history" :total="historyCount" :load-page="loadHistoryPage" :reset-key="historyKey" :estimate="140">
         <template #default="{ row: group }">
           <header class="history-group-heading">
             <span class="history-icon"><CircleCheck :size="17" /></span>
@@ -258,6 +253,7 @@ onUnmounted(disconnectUpdates)
           </details>
         </template>
       </PagedFeed>
+      </div>
     </section>
   </div>
 </template>
@@ -303,8 +299,11 @@ label .field { min-width: 0; width: 100%; font-weight: 400; }
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.history-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 12px; margin: 20px 0 12px; }
+.history-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; margin: 20px 0 12px; }
 .history-filter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.history-period { grid-column: 1 / -1; }
+.history-viewport { height: clamp(15rem, 55dvh, 34rem); overflow-y: auto; overscroll-behavior-y: contain; }
+.history-viewport :deep(.virtual-feed) { height: 100%; min-height: 0; }
 .archive-select { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 :deep(.history-row) { display: grid; gap: 8px; border-bottom: 1px solid var(--line); padding: 12px 0; font-size: .875rem; }
 .history-group-heading { display: flex; align-items: flex-start; gap: 8px; }
@@ -329,7 +328,5 @@ label .field { min-width: 0; width: 100%; font-weight: 400; }
 @media (max-width: 620px) {
   .module-heading { align-items: flex-start; }
   .module-heading .btn { white-space: nowrap; }
-  .history-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .history-filters label:first-child, .history-filter-actions { grid-column: 1 / -1; }
 }
 </style>

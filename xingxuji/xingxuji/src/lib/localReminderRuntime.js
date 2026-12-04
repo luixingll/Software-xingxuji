@@ -18,6 +18,7 @@ const permissionEvent = 'xingxuji:reminder-permission'
 export const localReminderAlert = ref('')
 export const localReminderError = ref('')
 export const nativeReminderSchedule = shallowRef(null)
+export const localReminderPlanning = ref(false)
 export const browserNoticeLogs = shallowRef([])
 const androidReminders = registerPlugin('DailyReminders')
 const onAndroid = () => appStore.platform.mobileOS === 'android'
@@ -25,6 +26,11 @@ const noChannel = '请打开系统通知设置中的「待办和习惯提醒」�
 const iosPlugin = () => import('@capacitor/local-notifications').then(module => module.LocalNotifications)
 let worker
 let alertTimer
+let refreshAndroidPlan
+
+export function flushAndroidReminderPlan() {
+  if (onAndroid()) return refreshAndroidPlan?.()
+}
 
 function withNativeDeadline(request, ms = 7_000) {
   let timeout
@@ -34,15 +40,11 @@ function withNativeDeadline(request, ms = 7_000) {
   return Promise.race([request, deadline]).finally(() => clearTimeout(timeout))
 }
 
-const androidBackend = {
-  getPending: () => withNativeDeadline(androidReminders.list({ sent:false })),
-  getDeliveredNotifications: () => withNativeDeadline(androidReminders.list({ sent:true })),
-  cancel: payload => withNativeDeadline(androidReminders.cancel(payload)),
-  async schedule({ notifications }) {
-    const items = notifications.map(({ id, title, body, schedule, extra }) => ({ id, title, body, details:extra.details, at:schedule.at.getTime(), extra }))
-    const result = await withNativeDeadline(androidReminders.schedule({ notifications:items }))
-    return { warning:!result.exact }
-  },
+function replaceAndroidPlan(revision, notifications) {
+  const items = notifications.map(({ id, title, body, schedule, extra }) => ({
+    id, title, body, details:extra.details, at:schedule.at.getTime(), extra,
+  }))
+  return withNativeDeadline(androidReminders.replace({ revision, notifications:items }))
 }
 
 export async function requestLocalReminderPermission({ openSettings = false } = {}) {
@@ -65,16 +67,10 @@ export async function requestLocalReminderPermission({ openSettings = false } = 
   finally { window.dispatchEvent(new Event(permissionEvent)) }
 }
 
-export async function openExactReminderSettings() {
-  try {
-    return await withNativeDeadline(androidReminders.openExactSettings())
-  } finally { window.dispatchEvent(new Event(permissionEvent)) }
-}
-
 export async function scheduleLocalReminderTest() {
   if (onAndroid()) {
     const result = await withNativeDeadline(androidReminders.test())
-    return { immediate:true, scheduled:result.scheduled }
+    return result
   }
   if (!await requestLocalReminderPermission()) throw Error('请先在系统设置中允许星序集的通知。')
   const plugin = await iosPlugin()
@@ -82,7 +78,7 @@ export async function scheduleLocalReminderTest() {
     id:testId, title, body:'本地通知测试成功。', foreground:true,
     schedule:{ at:new Date(Date.now()+10_000) },
   }] }))
-  return { immediate:false, scheduled:true }
+  return { scheduled:true, exact:true }
 }
 
 function groupReminders(rows) {
@@ -168,10 +164,13 @@ async function displayForeground(profile, owner, notice) {
 
 async function reconcileNative(profile, candidates, now, current) {
   const android = onAndroid()
-  const plugin = android ? androidBackend : await iosPlugin()
-  const pending = (await plugin.getPending()).notifications.filter(item=>item.id>=firstId && item.id<lastId)
+  const plugin = android ? null : await iosPlugin()
+  const snapshot = android ? await withNativeDeadline(androidReminders.snapshot()) : null
+  const managedIds = item => item.id >= firstId && item.id < lastId
+  const pending = snapshot?.pending ?? (await plugin.getPending()).notifications.filter(managedIds)
   if (!current()) return
   if (!profile) {
+    if (android) return (await replaceAndroidPlan(snapshot.revision, [])).stale
     if (pending.length) await plugin.cancel({notifications:pending.map(({id})=>({id}))})
     return
   }
@@ -180,17 +179,20 @@ async function reconcileNative(profile, candidates, now, current) {
   }
   if (!current()) return
   if (!state.allowed || !state.channelEnabled) {
-    if (pending.length) await plugin.cancel({notifications:pending.map(({id})=>({id}))})
     if (current()) localReminderError.value = state.allowed ? noChannel : '本地提醒尚未获得系统通知权限。'
-    return
+    if (!android) {
+      if (pending.length) await plugin.cancel({notifications:pending.map(({id})=>({id}))})
+      return
+    }
   }
   const exact = state.exact
-  const delivered = (await plugin.getDeliveredNotifications()).notifications.filter(item=>item.id>=firstId && item.id<lastId)
+  const delivered = snapshot?.sent ?? (await plugin.getDeliveredNotifications()).notifications.filter(managedIds)
   const deliveredIds = new Set(delivered.map(item => item.id))
   const stored = new Map(pending.map(item => [item.id,item.extra]))
   const history = await localNotifyHistory(profile,shiftNotifyDay(notifyDay(now),-1))
   const recorded = new Set()
   const covered = new Set()
+  const receipts = []
   for (const item of history) {
     if (item.status !== 'sent') continue
     recorded.add(`${item.send_date}:${item.ref_id}`)
@@ -200,12 +202,14 @@ async function reconcileNative(profile, candidates, now, current) {
     const entry = item.extra ?? stored.get(item.id)
     if (entry?.profile !== profile) continue
     const key = `${entry.day}:${entry.key}`
-    if (!recorded.has(key)) await localNotifyFinish(profile,entry,'sent')
+    if (!recorded.has(key)) receipts.push({ ...entry, deliveredAt:item.sentAt })
     recorded.add(key)
     rememberReceipt(covered,entry.day,entry.key)
   }
   if (!current()) return
-  const reminders = groupReminders(remainingCandidates(candidates,covered,now))
+  // Select the nearest groups before retaining existing alarms. A newly added
+  // reminder for today must displace a later one when all slots are occupied.
+  const reminders = groupReminders(remainingCandidates(candidates,covered,now)).slice(0, android ? 180 : 60)
   const managed = new Map(reminders.map(notice=>[`${notice.day}:${notice.key}`,notice]))
   const keep = new Set(deliveredIds)
   const remove = pending.filter(item=>{
@@ -218,43 +222,48 @@ async function reconcileNative(profile, candidates, now, current) {
     managed.delete(`${entry.day}:${entry.key}`)
     return false
   })
-  if (remove.length) await plugin.cancel({notifications:remove.map(({id})=>({id}))})
+  if (!android && remove.length) await plugin.cancel({notifications:remove.map(({id})=>({id}))})
   if (!current()) return
-  const scheduled = pending.filter(item => keep.has(item.id) && !deliveredIds.has(item.id)).map(item => item.extra.at)
+  const retained = pending.filter(item => keep.has(item.id) && !deliveredIds.has(item.id))
+  const scheduled = retained.map(item => item.extra.at)
   let id = firstId
   const notifications = []
   for (const notice of managed.values()) {
-    if (notifications.length+scheduled.length>=60) break
     const clock = Date.now()
     const catchUp = notice.at <= clock
     if (catchUp && !notice.items.some(item => isReminderDue(item,clock))) continue
     // Give the native bridge time to register reminders that became due while the records were read.
-    const at = catchUp ? clock+2_000 : notice.at
+    const at = catchUp && !android ? clock+2_000 : notice.at
     const body = notice.body
     while (keep.has(id)) id++
+    if (id >= lastId) break
     notifications.push({id:id++,title,body,channelId:channel,foreground:true,isExactNotification:exact,
       schedule:{at:new Date(at),allowWhileIdle:true},
       extra:{profile,key:notice.key,day:notice.day,at,body,details:notice.details,plannedAt:notice.at,plannedBody:notice.body,exact}})
   }
   let downgraded = false
-  if (notifications.length && current()) {
-    const result = await plugin.schedule({notifications})
-    downgraded = Boolean(result?.warning)
-    scheduled.push(...notifications.map(item => item.extra.at))
+  if (android) {
+    const previous = retained.map(({ id, title, body, extra, at }) => ({ id, title, body, extra, schedule:{at:new Date(at)} }))
+    const result = await replaceAndroidPlan(snapshot.revision, [...previous, ...notifications])
+    if (result.stale) return true
+    downgraded = !result.exact
+  } else if (notifications.length) {
+    await plugin.schedule({notifications})
   }
+  scheduled.push(...notifications.map(item => item.extra.at))
   if (current()) {
-    const today = notifyDay(now)
     const upcoming = scheduled.filter(at => at > now)
-    nativeReminderSchedule.value = { exact:exact && !downgraded, count:scheduled.length,
-      next:Math.min(...upcoming), nextToday:Math.min(...upcoming.filter(at => notifyDay(at) === today)),
-      nextLater:Math.min(...upcoming.filter(at => notifyDay(at) > today)), waiting:scheduled.some(at => at <= now) }
+    nativeReminderSchedule.value = { exact:exact && !downgraded, canPopup:state.canPopup,
+      next:Math.min(...upcoming), waiting:scheduled.some(at => at <= now) }
   }
+  for (const entry of receipts) await localNotifyFinish(profile,entry,'sent')
 }
 
 export function startLocalReminderRuntime() {
   let pending = Promise.resolve(), queued = false, stopped = false, timer
   let targetsCache = { owner:'', from:'', until:0, data:null }
   let lastOwner = ''
+  let plannedDay = ''
   async function refresh() {
     if (stopped || !notifyLoaded.value) return
     const settings = notificationSettings.value, profile = notifyProfile.value, owner = notifyOwner.value
@@ -264,20 +273,26 @@ export function startLocalReminderRuntime() {
     localReminderError.value = ''
     if (!owner || !settings.enabled || !settings.local_fallback) {
       nativeReminderSchedule.value = null
-      if (native) await reconcileNative('',[],Date.now(),current)
+      if (native) return reconcileNative('',[],Date.now(),current)
       return
     }
-    const now = Date.now(), today = notifyDay(now), yesterday = shiftNotifyDay(today,-1), tomorrow = shiftNotifyDay(today,1)
+    const now = Date.now(), today = notifyDay(now), yesterday = shiftNotifyDay(today,-1)
+    const daysAhead = onAndroid() ? 30 : 1
+    const lastDay = shiftNotifyDay(today,daysAhead)
     let data
-    if (profile) data = await localNotifyTargets(profile,yesterday,tomorrow)
+    if (profile) data = await localNotifyTargets(profile,yesterday,lastDay)
     else if (targetsCache.owner===owner && targetsCache.from===today && now<targetsCache.until) data = targetsCache.data
     else {
       data = await cloudNotifyTargets()
       targetsCache = {owner,from:today,until:now+25_000,data}
     }
     if (!data || !current()) return
-    const candidates = [yesterday,today,tomorrow].flatMap(day=>notifyCandidates(data,day,settings))
-    if (native) await reconcileNative(profile,candidates,now,current)
+    const candidates = Array.from({length:daysAhead+2},(_,index)=>shiftNotifyDay(yesterday,index))
+      .flatMap(day=>notifyCandidates(data,day,settings))
+    if (native) {
+      if (await reconcileNative(profile,candidates,now,current)) return true
+      if (current()) plannedDay = today
+    }
     else {
       const covered = new Set()
       const history = profile ? await localNotifyHistory(profile,yesterday) : browserNoticeLogs.value
@@ -291,21 +306,36 @@ export function startLocalReminderRuntime() {
     if (current() && profile) await refreshLocalNoticeLogs()
   }
   function queue() {
-    if (queued || stopped) return
+    if (queued || stopped) return pending
     queued = true
-    pending = pending.then(async () => { queued=false; await refresh() }).catch(error=>{
-      nativeReminderSchedule.value = null
-      localReminderError.value = error.code === 'CHANNEL_BLOCKED' ? noChannel : '暂时无法调度本地提醒，请重试。'
+    if (onAndroid()) localReminderPlanning.value = true
+    pending = pending.then(async () => {
+      queued = false
+      if (await refresh() && await refresh()) throw Error('Reminder plan changed during scheduling')
+    }).catch(() => {
+      if (!stopped) localReminderError.value = '暂时无法更新本地提醒，请稍后重试。'
+    }).finally(() => {
+      if (!queued && !stopped) localReminderPlanning.value = false
     })
+    return pending
   }
-  const entries = subscribeEntries(()=>{ targetsCache.until=0;queue() },{poll:false})
+  if (onAndroid()) refreshAndroidPlan = queue
+  const entries = subscribeEntries(event=>{
+    const kind = event?.detail?.kind
+    if (onAndroid() && kind && !['task','habit','checkin'].includes(kind)) return
+    targetsCache.until=0
+    queue()
+  },{poll:false})
   const stopSettings = watch([notificationSettings,notifyOwner,notifyLoaded,nativeActive],queue,{immediate:true})
-  window.addEventListener('xingxuji:archive',queue)
   window.addEventListener(permissionEvent,queue)
-  timer = setInterval(queue,20_000)
+  timer = setInterval(()=>{
+    if (!onAndroid() || nativeActive.value && (plannedDay !== notifyDay() || nativeReminderSchedule.value?.next <= Date.now()
+      || nativeReminderSchedule.value?.waiting || localReminderError.value)) queue()
+  },20_000)
   return () => {
     stopped=true;clearInterval(timer);clearTimeout(alertTimer); entries();stopSettings()
-    window.removeEventListener('xingxuji:archive',queue)
+    if (refreshAndroidPlan === queue) refreshAndroidPlan = undefined
+    localReminderPlanning.value = false
     window.removeEventListener(permissionEvent,queue)
   }
 }

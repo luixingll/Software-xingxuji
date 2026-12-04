@@ -9,6 +9,7 @@
     "sql:allow-execute",
     "dialog:allow-save",
     "dialog:allow-open",
+    { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://*" }] },
     "store:default",
     "updater:default",
     "fs:allow-exists",
@@ -35,6 +36,8 @@
       { "path": "$APPDATA/trash/**" },
       { "path": "$APPDATA/backups/**" },
       { "path": "$APPDATA/.archive-tmp/**" },
+      { "path": "$APPDATA/imagekit-cache" },
+      { "path": "$APPDATA/imagekit-cache/**" },
       { "path": "$APPLOCALDATA/archive-models/**" }
     ] }
   ]

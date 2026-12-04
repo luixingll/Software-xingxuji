@@ -3,7 +3,10 @@ package com.xingxuji.app;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.Build;
+import android.os.PowerManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -26,6 +29,16 @@ import org.json.JSONObject;
 
 @CapacitorPlugin(name = "ModelDevice")
 public class ModelDevicePlugin extends Plugin {
+    @PluginMethod
+    public void mediaNetwork(PluginCall call) {
+        ConnectivityManager manager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkCapabilities capabilities = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
+        PowerManager power = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        JSObject state = new JSObject();
+        state.put("wifi", capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
+        state.put("lowPower", power != null && power.isPowerSaveMode());
+        call.resolve(state);
+    }
     private Transfer active;
 
     private static class Transfer {
@@ -37,6 +50,30 @@ public class ModelDevicePlugin extends Plugin {
             HttpURLConnection request = connection;
             if (request != null) request.disconnect();
         }
+    }
+
+    @PluginMethod
+    public void hashArchive(PluginCall call) {
+        String relative = call.getString("path", "");
+        if (!relative.matches("\\.archive-tmp/[a-fA-F0-9-]{36}\\.db")) {
+            call.reject("Invalid snapshot database path");
+            return;
+        }
+        new Thread(() -> {
+            File root = getContext().getExternalFilesDir(null);
+            if (root == null) { call.reject("Archive directory is unavailable"); return; }
+            try (FileInputStream stream = new FileInputStream(new File(root, "Documents/" + relative))) {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                byte[] chunk = new byte[256 * 1024];
+                int count;
+                while ((count = stream.read(chunk)) != -1) digest.update(chunk, 0, count);
+                StringBuilder hex = new StringBuilder(64);
+                for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
+                JSObject result = new JSObject();
+                result.put("sha256", hex.toString());
+                call.resolve(result);
+            } catch (Exception error) { call.reject("无法校验快照文件。", error); }
+        }, "xingxuji-archive-hash").start();
     }
 
     private File modelDirectory() throws IOException {

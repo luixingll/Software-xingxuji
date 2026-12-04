@@ -8,6 +8,7 @@ import { localDate, minutesToSeconds } from '../lib/dates.js'
 import { formatDuration } from '../utils/format.js'
 import { nativeActive } from '../utils/nativeLifecycle.js'
 import { readStudyPreferences, writeStudyPreferences } from '../components/study/studyPreferences.js'
+import { appStore } from './appStore.js'
 
 export const LONG_FOCUS_MS = 90 * 60_000
 export const LONG_FOCUS_NOTICE = `已专注${formatDuration(LONG_FOCUS_MS / 1000).text}，建议起身休息`
@@ -20,6 +21,7 @@ export const useTimerStore = defineStore('timer', () => {
   const taskDraft = reactive({id:null,title:'',subject:'',notes:''})
   const savingFocus = reactive(new Set())
   const owner = () => activeArchiveId.value || user.value?.id || ''
+  const storageKey = id => `xingxuji:study-timer:${id}`
   let timerOwner = owner()
   let studyVisible = false
   let attached = false
@@ -45,7 +47,7 @@ export const useTimerStore = defineStore('timer', () => {
   function onSave(record, ended) {
     if (owner() !== timerOwner || pendingFocus.value.some(row => row.id === record.id)) return
     const entry = { ...record, record_date: localDate(ended) }
-    pendingFocus.value.push(entry)
+    pendingFocus.value = [...pendingFocus.value,entry]
     onNotice('正在保存专注记录…')
     void persistFocus(entry)
   }
@@ -68,10 +70,10 @@ export const useTimerStore = defineStore('timer', () => {
 
   const accumulatedMs = ref(0)
   const startedAt = ref(null)
-  let backgroundGeneration = 0
   let hiddenAt = null
   let frame = null
   let deadlineTimer = null
+  let desktopDeadline
   let attempt
   let decision
   let warned = false
@@ -112,7 +114,7 @@ export const useTimerStore = defineStore('timer', () => {
   const inForeground = () => !document.hidden && nativeActive.value
 
   function stopFrame() {
-    if (frame !== null) window.cancelAnimationFrame(frame)
+    if (frame !== null) window.clearTimeout(frame)
     frame = null
   }
 
@@ -154,6 +156,7 @@ export const useTimerStore = defineStore('timer', () => {
     stopFrame()
     if (deadlineTimer !== null) window.clearTimeout(deadlineTimer)
     deadlineTimer = null
+    void desktopDeadline?.(null)
     removeBackgroundAlert()
     releaseWakeLock()
   }
@@ -173,17 +176,22 @@ export const useTimerStore = defineStore('timer', () => {
 
   function scheduleFrame() {
     if (frame !== null || !studyVisible || !inForeground() || state.value !== 'running') return
-    frame = window.requestAnimationFrame(() => {
+    const elapsed = currentElapsed(Date.now())
+    frame = window.setTimeout(() => {
       frame = null
       syncClock(Date.now())
       scheduleFrame()
-    })
+    }, Math.max(1, 1000 - elapsed % 1000))
   }
 
   function scheduleDeadline() {
     if (!isCountdown.value || state.value !== 'running' || deadlineTimer !== null) return
     // A background tab may suspend animation frames but still deliver ordinary timeouts.
     const remaining = Math.max(0, plannedMs.value - currentElapsed(Date.now()))
+    if (desktopDeadline) {
+      void desktopDeadline(endAt.value)
+      return
+    }
     deadlineTimer = window.setTimeout(() => {
       deadlineTimer = null
       syncClock(Date.now())
@@ -398,7 +406,6 @@ export const useTimerStore = defineStore('timer', () => {
   }
 
   function removeBackgroundAlert() {
-    backgroundGeneration++
     void clearOngoingTimer()
   }
 
@@ -406,23 +413,12 @@ export const useTimerStore = defineStore('timer', () => {
     const now = Date.now()
     if (!inForeground()) {
       if (state.value !== 'running' || hiddenAt !== null) return
-      if (!feedback.settings.backgroundAlerts || !backgroundTimerSupported()) {
-        pauseForDeparture(now)
-        if (feedback.settings.backgroundAlerts && !backgroundTimerSupported())
-          onNotice('当前设备无法显示常驻通知，计时已暂停。')
-        return
-      }
       hiddenAt = now
-      const requestedAt = hiddenAt
       stopFrame()
       releaseWakeLock()
-      const generation = ++backgroundGeneration
-      void showOngoingTimer({ countdown: isCountdown.value, when: endAt.value ?? now - currentElapsed(now),
-        segment: phase.value }).then(shown => {
-        if (shown || generation !== backgroundGeneration || state.value !== 'running') return
-        pauseForDeparture(requestedAt)
-        onNotice('系统通知不可用，计时已暂停。')
-      })
+      if (feedback.settings.backgroundAlerts && backgroundTimerSupported()) {
+        void showOngoingTimer({ countdown: isCountdown.value, when: endAt.value ?? now - currentElapsed(now), segment: phase.value })
+      }
       return
     }
     hiddenAt = null
@@ -432,46 +428,103 @@ export const useTimerStore = defineStore('timer', () => {
     void acquireWakeLock()
   }
 
-  function pauseForDeparture(now = Date.now()) {
-    if (state.value === 'running') { syncClock(now); if (state.value === 'running') freeze(now) }
-    if (decision) decision.resume = false
+  function persistTimer() {
+    if (!timerOwner) return
+    try {
+      const key = storageKey(timerOwner)
+      if (state.value === 'idle' && !pendingFocus.value.length) localStorage.removeItem(key)
+      else localStorage.setItem(key,JSON.stringify({
+        state:state.value, phase:phase.value, mode:mode.value, started:startedAt.value,
+        elapsed:elapsedMs.value, accumulated:accumulatedMs.value, planned:plannedMs.value,
+        attempt, warned, task:{ ...taskDraft }, pending:pendingFocus.value,
+      }))
+    } catch { /* Keep the active timer available when storage is unavailable. */ }
   }
 
-  function pageDeparted() {
-    clearSegment()
-    phase.value = 'focus'
+  function restoreTimer() {
+    if (!timerOwner) return
+    let saved
+    try { saved = JSON.parse(localStorage.getItem(storageKey(timerOwner)) ?? 'null') } catch { return }
+    if (!saved || !['idle','running','paused','finished'].includes(saved.state)
+      || !['focus','rest'].includes(saved.phase) || !['pomodoro','countdown','countup'].includes(saved.mode)
+      || ![saved.planned,saved.elapsed,saved.accumulated].every(value => Number.isFinite(value) && value >= 0)
+      || (saved.state === 'running' && !Number.isFinite(saved.started))) return
+    phase.value = saved.phase
+    mode.value = saved.mode
+    attempt = saved.attempt
+    warned = Boolean(saved.warned)
+    plannedMs.value = saved.planned
+    accumulatedMs.value = saved.accumulated
+    elapsedMs.value = saved.elapsed
+    state.value = saved.state
+    Object.assign(taskDraft,saved.task)
+    if (Array.isArray(saved.pending)) {
+      pendingFocus.value = saved.pending
+      for (const record of saved.pending) void persistFocus(record)
+    }
+    if (saved.state === 'running') {
+      runClock(saved.started)
+      syncClock(Date.now())
+    }
   }
 
   function routeChanged(isStudy) {
-    if (studyVisible && !isStudy) pauseForDeparture()
     studyVisible = isStudy
+    if (!isStudy) { stopFrame(); releaseWakeLock(); return }
+    syncClock(Date.now())
+    scheduleFrame()
+    void acquireWakeLock()
   }
 
   function attach(router) {
     if (attached) return () => {}
     attached = true
+    timerOwner = owner()
     routeChanged(router.currentRoute.value.name === 'study')
+    restoreTimer()
     const stopRoute = router.afterEach((to, _, failure) => { if (!failure) routeChanged(to.name === 'study') })
     const stopApp = watch(nativeActive, visibilityChanged, { flush: 'sync' })
+    const stopPersistence = watch([state,phase,mode,startedAt,accumulatedMs,plannedMs,pendingFocus],persistTimer)
+    let stopDesktop
+    if (appStore.platform.desktop) void Promise.all([import('@tauri-apps/api/core'),import('@tauri-apps/api/event')])
+      .then(async ([{ invoke }, { listen }]) => {
+        const unlisten = await listen('study-deadline',({ payload }) => {
+          if (payload === endAt.value) syncClock(Date.now())
+        })
+        if (!attached) { unlisten(); return }
+        stopDesktop = unlisten
+        desktopDeadline = deadline => invoke('study_deadline',{ deadline }).catch(() => {
+          desktopDeadline = undefined
+          scheduleDeadline()
+        })
+        if (deadlineTimer !== null) window.clearTimeout(deadlineTimer)
+        deadlineTimer = null
+        scheduleDeadline()
+      }).catch(() => {})
     const stopOwner = watch(owner, () => {
+      persistTimer()
       clearSegment()
       phase.value = 'focus'
       pendingFocus.value = []
       Object.assign(taskDraft,{id:null,title:'',subject:'',notes:''})
       notice.value = ''
       timerOwner = owner()
+      restoreTimer()
     }, { flush: 'sync' })
     const stopSetting = watch(() => feedback.settings.backgroundAlerts, enabled => {
-      if (!enabled && state.value === 'running' && !inForeground()) pauseForDeparture()
+      if (!enabled) removeBackgroundAlert()
     })
     document.addEventListener('visibilitychange', visibilityChanged)
-    window.addEventListener('pagehide', pageDeparted)
+    window.addEventListener('pagehide', persistTimer)
     return () => {
       attached = false
-      pauseForDeparture()
-      stopRoute(); stopApp(); stopOwner(); stopSetting()
+      persistTimer()
+      stopClock()
+      stopDesktop?.()
+      desktopDeadline = undefined
+      stopRoute(); stopApp(); stopOwner(); stopSetting(); stopPersistence()
       document.removeEventListener('visibilitychange', visibilityChanged)
-      window.removeEventListener('pagehide', pageDeparted)
+      window.removeEventListener('pagehide', persistTimer)
     }
   }
 

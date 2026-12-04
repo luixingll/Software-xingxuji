@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import {
   Archive, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Plus, Trash2,
 } from 'lucide-vue-next'
@@ -15,14 +15,13 @@ import LoadState from '../components/LoadState.vue'
 import CalendarDayTasks from '../components/tasks/CalendarDayTasks.vue'
 import MonthJump from '../components/MonthJump.vue'
 import PageHeader from '../components/PageHeader.vue'
-import DatePickerWithCalendar from '../components/DatePickerWithCalendar.vue'
 import ImportantDaysPanel from '../components/important-days/ImportantDaysPanel.vue'
 import { checkinLabel } from '../components/habits/presentation.js'
 import {
   calendarDayRecords, calendarStatistics, habitStatistics,
   importantDaysInRange, listEntries, saveEntry, saveTask, setArchived, subscribeEntries, taskCalendarMarks,
 } from '../repository/index.ts'
-import { RECORD_TIME_ZONE, localDate, monthStart, parseDate, recentRecordRange, shiftDays, weekStart } from '../lib/dates.js'
+import { RECORD_TIME_ZONE, localDate, monthStart, parseDate, shiftDays, weekStart } from '../lib/dates.js'
 import { shanghaiClock } from '../lib/habits.js'
 import { demoMode } from '../repository/index.ts'
 import { TASK_DRAG_TYPE } from '../lib/taskRecords.js'
@@ -35,7 +34,7 @@ const clock = ref(shanghaiClock(new Date()))
 const monthKey = 'xingxuji:calendar:habits'
 const month = ref(parseDate(rememberedMonth(monthKey, today.value)))
 const selected = ref(localDate(month.value).slice(0,7) === today.value.slice(0,7) ? today.value : '')
-const habits = ref([])
+const habits = shallowRef([])
 const calendarCounts = ref([])
 const taskCounts = ref([])
 const importantDates = ref([])
@@ -44,8 +43,6 @@ const taskByDate = computed(() => new Map(taskCounts.value.map(mark => [mark.dat
 const taskMoveError = ref('')
 const dayLists = ref({})
 const habitTotal = ref(0)
-const habitDates = ref(null)
-const habitDateForm = reactive({ dateFrom: '', dateTo: '' })
 const editor = ref(null)
 const deleteTarget = ref(null)
 const checkinToDelete = ref(null)
@@ -227,7 +224,7 @@ async function loadHabitPage(page) {
   const day = selected.value
   const archived = archivedHabits.value
   const result = await listEntries({ kind: 'habit', archive: archived ? 'archived' : 'active', page,
-    dateFrom: null, dateTo: null, ...habitDates.value })
+    dateFrom: null, dateTo: null })
   const metrics = result.rows.length && !archived && day
     ? await habitStatistics(firstOfMonth.value,day,result.rows.map(row => row.id)) : {}
   return { ...result, rows: result.rows.map(row => ({ ...row, metrics: metrics[row.id] })) }
@@ -247,25 +244,6 @@ async function loadHabits() {
   } finally {
     if (request === habitRequest) loadingHabits.value = false
   }
-}
-
-function setHabitDates() {
-  if (habitDateForm.dateFrom && habitDateForm.dateTo && habitDateForm.dateFrom > habitDateForm.dateTo) {
-    habitError.value = '开始日期须早于或等于结束日期。'
-    return
-  }
-  habitDates.value = { dateFrom: habitDateForm.dateFrom || null, dateTo: habitDateForm.dateTo || null }
-}
-
-function clearHabitDates() {
-  Object.assign(habitDateForm, { dateFrom: '', dateTo: '' })
-  habitDates.value = null
-  habitError.value = ''
-}
-
-function useRecentHabitDates() {
-  Object.assign(habitDateForm, recentRecordRange())
-  setHabitDates()
 }
 
 function editHabit(habit = null) {
@@ -350,7 +328,7 @@ function refresh(event) {
 
 watch(month, () => { if (!archivedHabits.value) loadCalendar() })
 watch(selected, () => { dayLists.value = {}; if (!archivedHabits.value) loadDay() })
-watch([selected, firstOfMonth, archivedHabits, habitDates], loadHabits)
+watch([selected, firstOfMonth, archivedHabits], loadHabits)
 onMounted(() => {
   refresh()
   unsubscribe = subscribeEntries(refresh)
@@ -467,20 +445,8 @@ onUnmounted(() => {
             </button>
           </header>
           <LoadState v-if="habitError" state="error" :message="habitError" @retry="loadHabits" />
-          <details class="list-date-filter">
-            <summary>按习惯建立日期筛选</summary>
-            <form class="edit-form" @submit.prevent="setHabitDates()">
-              <DatePickerWithCalendar v-model="habitDateForm.dateFrom" label="开始日期" />
-              <DatePickerWithCalendar v-model="habitDateForm.dateTo" label="结束日期" />
-              <div class="list-filter-actions">
-                <button class="btn btn-primary" type="submit">应用筛选</button>
-                <button class="btn btn-quiet" type="button" @click="useRecentHabitDates">最近 30 天</button>
-                <button class="btn btn-quiet" type="button" @click="clearHabitDates">全部日期</button>
-              </div>
-            </form>
-          </details>
           <LoadState v-if="loadingHabits && !habits.length" state="loading" />
-          <p v-else-if="!habits.length" class="empty-state">{{ habitDates ? '该日期范围内没有习惯。' : (archivedHabits ? '暂无归档习惯。' : '添加一个想养成的习惯，从今天开始。') }}</p>
+          <p v-else-if="!habits.length" class="empty-state">{{ archivedHabits ? '暂无归档习惯。' : '添加一个想养成的习惯，从今天开始。' }}</p>
           <PagedFeed v-else list-class="habit-list" :first="habits" :total="habitTotal" :load-page="loadHabitPage">
             <template #default="{ row: habit }">
             <HabitCard :habit="habit"
@@ -557,13 +523,6 @@ onUnmounted(() => {
 .calendar-checkin-delete { min-height: 44px; flex: 0 0 auto; padding: 6px 8px; font-size: .75rem; }
 .calendar-checkin-delete:hover { color: var(--danger); }
 .list-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; margin-top: 12px; font-size: .8rem; }
-.list-date-filter { margin-top: 12px; color: var(--muted); font-size: .8rem; }
-.list-date-filter summary { cursor: pointer; }
-.list-filter-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.edit-form { display: grid; gap: 12px; background: var(--surface-alt); padding: 14px; border-radius: 10px; margin-top: 15px; }
-.edit-form label { display: grid; gap: 4px; font-size: .8rem; font-weight: 650; }
-.edit-form .field { width: 100%; min-width: 0; font-weight: 400; }
-.edit-form .btn { justify-self: start; }
 .archived-button { margin-top: 8px; }
 @media (max-width: 1030px) {
   .habits-layout { grid-template-columns: 1fr; }

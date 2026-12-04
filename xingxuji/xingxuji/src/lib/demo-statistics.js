@@ -50,13 +50,16 @@ function newestFirst(left, right) {
   return Date.parse(right.created_at) - Date.parse(left.created_at) || right.id.localeCompare(left.id)
 }
 
+export function demoDashboardActivity(rows, diaryEvents = [], today = localDate()) {
+  return [...rows.filter(row => !row.is_archived && (row.kind === 'task' ? row.plan_date : row.record_date) === today), ...diaryEvents].sort(newestFirst)
+}
+
 export function demoDashboardStats(rows, page, pageSize, diaryEvents = []) {
   const focus = demoFocusStats(rows)
-  const active = rows.filter(row => !row.is_archived)
-  const todayCreated = [...active.filter(row => (row.kind==='task' ? row.plan_date : row.record_date) === focus.today), ...diaryEvents].sort(newestFirst)
+  const todayCreated = demoDashboardActivity(rows, diaryEvents, focus.today)
   return {
     focus,
-    checkinCount: active.filter(row => row.kind === 'checkin' && row.record_date === focus.today).length,
+    checkinCount: todayCreated.filter(row => row.kind === 'checkin').length,
     newRecords: todayCreated.filter(row => lifeKinds.has(row.kind)).length,
     recent: todayCreated.slice((page - 1) * pageSize, page * pageSize),
     recentTotal: todayCreated.length,

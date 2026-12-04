@@ -1,11 +1,12 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Archive, Cloud, Download, HardDrive } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
 import NotifySettingsEntry from '../components/NotifySettingsEntry.vue'
-import CloudLoginDialog from '../components/auth/CloudLoginDialog.vue'
+import ImageKitSettings from '../components/settings/ImageKitSettings.vue'
 import { appStore } from '../stores/appStore.js'
-import { activeArchiveId, archiveOlderEntries, cloudAuthAvailable, createBackupFile, findBackup, listBackups, restoreRecord,
+import { activeArchiveId, archiveOlderEntries, cloudAuthAvailable, cloudUser, createBackupFile, findBackup, listBackups, restoreRecord,
   syncNow, syncStatus } from '../repository/index.ts'
 import { activateArchive, createArchive, listArchives, listTrash, purgeTrash } from '../repository/local/index.ts'
 import { backupPreview, browseBackup, importBackups } from '../repository/local/backups.ts'
@@ -16,6 +17,8 @@ import { reconcilePhotoTrash } from '../repository/local/photoFiles.ts'
 import { backupTarget, selectBackupTarget } from '../repository/local/backupTarget.ts'
 import DatePickerWithCalendar from '../components/DatePickerWithCalendar.vue'
 import { localDate } from '../lib/dates.js'
+import { archiveCloudSession, cloudBound } from '../lib/supabase.js'
+import { isNativePlatform } from '../utils/platform.ts'
 
 const labels = { study_record: '专注', book_record: '阅读', sport_record: '运动', movie_record: '观影',
   travel_record: '旅行', social_record: '情谊', essay_record: '随笔', diary_entry: '日记', habit: '习惯', habit_checkins: '习惯打卡',
@@ -24,7 +27,9 @@ const browsableModules = Object.entries(labels).filter(([key]) => key !== 'profi
 const archived = ref([])
 const target = ref('')
 const name = ref('')
-const tab = ref('backup')
+const route = useRoute()
+const router = useRouter()
+const tab = ref(route.query.tab === 'sync' ? 'sync' : 'backup')
 const busy = ref(false)
 const progress = ref('')
 const notice = ref('')
@@ -49,13 +54,13 @@ const table = ref('')
 const browsed = ref([])
 const browsePending = ref(false)
 const browseError = ref('')
-const login = ref(false)
 const plan = ref(null)
 const preExported = ref(false)
 const overwriteDialog = ref(null)
 const archiveCutoff = ref('')
 const confirmArchive = ref(false)
-const native = !appStore.platform.web
+const native = isNativePlatform()
+const showCloudSync = computed(() => native && tab.value === 'sync')
 const rowText = value => {
   const row = JSON.parse(value)
   return row.title || row.name || row.content?.slice(0, 60) || row.version?.title || '无标题'
@@ -141,6 +146,7 @@ async function picked(event) {
       throw new Error('请选择所选模式允许数量的星序集 ZIP 备份。')
     }
     for (const file of files) {
+      progress.value = `正在校验 ${file.name}…`
       const meta = await backupPreview(file)
       imports.value.push({ file, name: file.name, meta })
     }
@@ -154,6 +160,7 @@ async function selectSaved(item) {
 }
 async function restore() {
   await act(async () => {
+    progress.value = '正在解压并恢复快照…'
     const result = await importBackups(imports.value.map(item => item.file), mode.value, confirmed.value)
     overwriteDialog.value?.close()
     notice.value = `已导入 ${result.added} 条 · 跳过 ${result.skipped} 条 · 失败 ${result.failed} 条` +
@@ -184,18 +191,22 @@ async function prepareSync() {
     try { plan.value = await planSync() }
     catch (error) {
       if (error.message !== '请重新登录云同步账号。') throw error
-      login.value = true
+      await router.push({ name: 'login', query: { from: 'sync' } })
     }
   })
 }
 
-function closeLogin() { login.value = false }
-async function onLogin() {
-  login.value = false
-  await act(async () => { plan.value = await planSync() })
-}
-
-onMounted(() => void act(async () => {}))
+onMounted(() => {
+  if (route.query.setup === '1' && cloudUser.value) {
+    void prepareSync()
+    void router.replace({ name: 'archive-settings', query: { tab: 'sync' } })
+  } else void act(async () => {})
+})
+watch(showCloudSync, visible => {
+  if (visible && cloudAuthAvailable && cloudBound.value && !cloudUser.value) {
+    void archiveCloudSession().catch(() => {})
+  }
+})
 watch(activeArchiveId, () => {
   trashSelection.value = []
   if (trashDialog.value?.open) trashDialog.value.close()
@@ -350,18 +361,19 @@ watch(activeArchiveId, () => {
       </dialog>
     </section>
 
-    <section v-if="tab === 'sync'" class="panel settings-panel grid">
+    <section v-if="showCloudSync" class="panel settings-panel grid">
       <h2><Cloud :size="18" class="inline" /> 云同步</h2>
       <p>待同步 {{ sync.pending }} 条 · 上次同步 {{ displayTime(sync.lastSync) }}</p>
       <p v-if="sync.error" class="status-error" role="alert">{{ sync.error }}</p>
       <div class="flex flex-wrap gap-2">
-        <button v-if="!sync.enabled" class="btn btn-primary" :disabled="busy || !cloudAuthAvailable" @click="prepareSync">启用云同步</button>
+        <button v-if="!sync.enabled" class="btn btn-primary" :disabled="busy || !cloudUser || !cloudAuthAvailable" @click="prepareSync">启用云同步</button>
         <template v-else>
-          <button class="btn btn-primary" :disabled="busy" @click="act(async () => { await syncNow(); notice = '同步完成。' })">立即同步</button>
+          <button class="btn btn-primary" :disabled="busy" @click="act(async () => { await syncNow({manual:true}); notice = '同步完成。' })">{{ sync.retryable ? '重试' : '立即同步' }}</button>
           <button class="btn btn-quiet" :disabled="busy" @click="act(async () => {
             if (!(await disableSync()).wechatPaused) notice = '本机云同步已关闭。若已启用微信提醒，请联网后在网页版关闭。'
           })">关闭云同步</button>
-          <button v-if="sync.error" class="btn btn-quiet" :disabled="busy" @click="login = true">重新登录</button>
+          <RouterLink v-if="sync.needsLogin" class="btn btn-quiet"
+            :to="{ name: 'login', query: { from: 'sync' } }">重新登录</RouterLink>
         </template>
       </div>
       <p v-if="!cloudAuthAvailable" class="muted">当前版本未配置云同步服务。</p>
@@ -385,6 +397,7 @@ watch(activeArchiveId, () => {
           @click="act(async () => { await restoreConflict(row.uuid); notice = '已恢复此版本。' })">恢复此版本</button>
       </div>
     </section>
+    <ImageKitSettings v-if="showCloudSync && cloudAuthAvailable" />
 
     <section v-if="tab === 'dav'" class="panel settings-panel grid">
       <h2>坚果云快照备份</h2>
@@ -411,7 +424,6 @@ watch(activeArchiveId, () => {
         })">下载并校验</button>
       </div>
     </section>
-    <CloudLoginDialog v-if="login" stay-on-page @close="closeLogin" @signed-in="onLogin" />
   </section>
 </template>
 

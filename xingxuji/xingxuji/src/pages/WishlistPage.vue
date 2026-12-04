@@ -1,7 +1,6 @@
 <script setup>
 import PagedFeed from '../components/PagedFeed.vue'
-import { activeArchiveId } from '../repository/index.ts'
-import { ChevronDown, ChevronLeft, ChevronRight, Plus, Sparkles, X } from 'lucide-vue-next'
+import { ChevronDown, Plus, Sparkles } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
@@ -35,7 +34,6 @@ const selection = computed(() => typeof route.query.wish === 'string' ? route.qu
 const detail = ref(null)
 const journal = ref({ rows: [], total: 0 })
 const journalPage = ref(1)
-const detailDialog = ref(null)
 const detailLoading = ref(false)
 const detailError = ref('')
 const deleting = ref(null)
@@ -83,13 +81,11 @@ async function refreshDetail(background = false) {
   const id = selection.value
   const version = ++detailVersion
   if (!id) {
-    detailDialog.value?.close()
     detail.value = null
     return
   }
   if (!background) detailLoading.value = true
   detailError.value = ''
-  if (!detailDialog.value.open) detailDialog.value.showModal()
   try {
     const wish = await fetchWish(id)
     if (version !== detailVersion) return
@@ -234,7 +230,7 @@ function afterDraw(message) {
 </script>
 
 <template>
-  <section class="wish-page" aria-labelledby="wishlist-heading">
+  <section v-if="!selection" class="wish-page" aria-labelledby="wishlist-heading">
     <PageHeader class="wish-page-header" :eyebrow-icon="Sparkles" eyebrow-text="愿望清单"
       title="星愿罐" title-id="wishlist-heading" subtitle="把想做的事，先放进罐子里，慢慢实现。">
       <template #actions>
@@ -293,11 +289,9 @@ function afterDraw(message) {
     </template>
   </section>
 
-  <dialog ref="detailDialog" class="panel wish-dialog wish-detail-dialog" aria-labelledby="wish-detail-heading" @cancel.prevent="closeDetail">
-    <header class="wish-dialog-heading">
-      <h2 id="wish-detail-heading">{{ detail?.title ?? '愿望详情' }}</h2>
-      <button type="button" class="btn btn-quiet wish-touch" aria-label="关闭愿望详情" @click="closeDetail"><X :size="17" /></button>
-    </header>
+  <section v-else class="wish-page" aria-labelledby="wish-detail-heading">
+    <PageHeader :eyebrow-icon="Sparkles" eyebrow-text="星愿罐" :title="detail?.title ?? '愿望详情'" title-id="wish-detail-heading"
+      show-back back-label="星愿罐" back-to="/wishlist" />
     <p v-if="detailLoading" class="muted" role="status">正在读取愿望详情…</p>
     <p v-else-if="detailError" class="status-error" role="alert">{{ detailError }}</p>
     <template v-else-if="detail">
@@ -306,7 +300,7 @@ function afterDraw(message) {
         <span class="muted tabular-nums">{{ wishTime(detail, today) }}</span>
         <span class="muted">优先级 · {{ wishPriorities[detail.priority] }}</span>
       </div>
-      <WishPhotos v-if="coverImages(detail).length" :photos="coverImages(detail)" cover />
+      <WishPhotos :photos="coverImages(detail)" cover full class="[--record-artwork-width:min(100%,12rem)]" />
       <p v-if="detail.description" class="wish-prose">{{ detail.description }}</p>
       <WishActions :wish="detail" :busy="busy" @action="act" />
       <WishTimeline :rows="journal.rows" :total="journal.total" :load-page="number => fetchWishLogs(detail.id, number)" :busy="busy"
@@ -314,11 +308,11 @@ function afterDraw(message) {
     </template>
     <p v-else class="muted">找不到这条愿望。</p>
     <p v-if="actionError && !deleting" class="status-error" role="alert">{{ actionError }}</p>
-  </dialog>
+  </section>
 
   <dialog ref="deleteDialog" class="panel wish-dialog wish-small-dialog" aria-labelledby="wish-delete-heading" @cancel.prevent="cancelDelete">
-    <h2 id="wish-delete-heading">{{ activeArchiveId ? '移入回收站？' : deleting?.log ? '永久删除这条记录？' : '永久删除这个愿望？' }}</h2>
-    <p>{{ deleting?.log ? '本条感受与照片' : `「${deleting?.wish.title ?? ''}」及其感受与照片` }}{{ activeArchiveId ? '将移入回收站，保留 30 天。' : '将一并删除，无法恢复。' }}</p>
+    <h2 id="wish-delete-heading">移入回收站？</h2>
+    <p>{{ deleting?.log ? '本条感受' : `「${deleting?.wish.title ?? ''}」及其感受` }}将进入回收站，30 天内可恢复。到期后会清理关联图片。</p>
     <p v-if="actionError" class="status-error" role="alert">{{ actionError }}</p>
     <footer class="flex flex-wrap justify-end gap-2">
       <button type="button" class="btn btn-quiet wish-touch" :disabled="busy" autofocus @click="cancelDelete">取消</button>

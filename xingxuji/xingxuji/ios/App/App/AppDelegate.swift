@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import CryptoKit
+import Network
 
 final class ArchiveBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
@@ -12,11 +13,46 @@ final class ArchiveBridgeViewController: CAPBridgeViewController {
 final class ModelDevicePlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "ModelDevicePlugin"
     let jsName = "ModelDevice"
-    let pluginMethods = ["capacity", "downloadModel", "pauseModel", "hashModel"].map {
-        CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
-    }
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "capacity", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pauseModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hashModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hashArchive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "mediaNetwork", returnType: CAPPluginReturnPromise),
+    ]
     private let worker = DispatchQueue(label: "com.xingxuji.model")
     private var transfer: IOSModelTransfer?
+
+    @objc func mediaNetwork(_ call: CAPPluginCall) {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            monitor.cancel()
+            call.resolve(["wifi": path.usesInterfaceType(.wifi), "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+        }
+        monitor.start(queue: worker)
+    }
+
+    @objc func hashArchive(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"),
+              path.range(of: #"^\.archive-tmp/[a-fA-F0-9-]{36}\.db$"#, options: .regularExpression) != nil else {
+            call.reject("Invalid snapshot database path")
+            return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                let root = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                       appropriateFor: nil, create: false)
+                let file = try FileHandle(forReadingFrom: root.appendingPathComponent(path))
+                defer { try? file.close() }
+                var digest = SHA256()
+                while let data = try file.read(upToCount: 256 * 1024), !data.isEmpty {
+                    digest.update(data: data)
+                }
+                call.resolve(["sha256": digest.finalize().map { String(format: "%02x", $0) }.joined()])
+            } catch { call.reject("无法校验快照文件。") }
+        }
+    }
 
     private func modelDirectory() throws -> URL {
         let manager = FileManager.default

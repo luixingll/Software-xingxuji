@@ -1,5 +1,6 @@
 import { appStore } from '../../stores/appStore.js'
 import { compressImage } from '../../lib/compressImage.js'
+import { imageKitMetadata, imageKitPhotoId } from '../../lib/imageKitIdentity.js'
 import { photoPathMatches } from '../../lib/photoRecords.js'
 import { thumbnailOptions, thumbnailBytes } from '../../lib/photoThumbnails.js'
 import { openArchiveDb } from './db'
@@ -9,7 +10,7 @@ import { purgedRecordData } from './model'
 import { type Entity, type ModuleName, uuidPattern } from '../types'
 
 export const photoTables: Record<string, ModuleName> = {
-  book:'book_record', contact:'contacts', essay:'essay_record', movie: 'movie_record', trip: 'travel_record', social: 'social_record',
+  book:'book_record', exercise:'sport_record', contact:'contacts', essay:'essay_record', movie: 'movie_record', trip: 'travel_record', social: 'social_record',
   diary: 'diary_entry', 'wish-cover': 'wishlist', 'wish-log': 'wishlist_logs',
 }
 export type PhotoFile = {
@@ -19,7 +20,7 @@ export type PhotoFile = {
 const trashPath = (path: string) => 'trash/' + path
 export const photoDirectoryPath = /^(?:trash\/)?photos\/\d{4}\/[0-9a-f-]{36}_(?:origin|thumb)\.webp$/i
 const webp = (blob: Blob) => blob.slice(0, blob.size, 'image/webp')
-export const keepLocalPhotoOriginal = appStore.platform.native || appStore.platform.desktop
+export const keepLocalPhotoOriginal = appStore.localArchive
 
 function parts(kind: string, path: string) {
   if (!Object.hasOwn(photoTables, kind) || !photoPathMatches(path, 'demo')) throw new Error('本地照片标识无效。')
@@ -73,7 +74,7 @@ export async function savePhotoFile(kind: string, path: string, blob: Blob, only
 async function activePhotoPath(kind: string, path: string, original: boolean) {
   const file = await lookup(kind, path)
   if (!file || file.deleted_at) return null
-  return (original && keepLocalPhotoOriginal ? file.original : null) || file.thumbnail
+  return original ? file.original : file.thumbnail
 }
 
 export async function photoBlob(kind: string, path: string, original = true) {
@@ -102,6 +103,73 @@ export async function ownsLegacyPhotos(profile = activeArchiveId.value) {
   const db = await openArchiveDb()
   const [row] = await db.select("SELECT value FROM archive_meta WHERE key='legacy_photo_profile'")
   return row?.value === profile
+}
+
+export async function localBackfillPhotos(profile:string) {
+  const db = await openArchiveDb()
+  const candidates = []
+  for (const [kind,table] of Object.entries(photoTables)) {
+    const rows = await db.select<PhotoFile & {data:string}>(`SELECT p.*,r.data FROM photo_files p
+      JOIN ${table} r ON r.profile_id=p.profile_id AND r.uuid=p.ref_id
+      WHERE p.profile_id=? AND p.kind=? AND p.original IS NOT NULL AND p.deleted_at IS NULL AND r.deleted_at IS NULL`,[profile,kind])
+    for (const row of rows) {
+      const data = JSON.parse(row.data)
+      const path = `demo/${row.ref_id}/${row.uuid}.webp`
+      const photo = kind === 'wish-cover'
+        ? (data.cover_path === path ? { fileId:data.cover_file_id } : null)
+        : (data.images ?? data.image_urls ?? data.payload?.images)?.find(photo=>photo?.path===path)
+      if (photo && !photo.fileId) candidates.push({ kind,recordId:row.ref_id,path,uuid:row.uuid })
+    }
+  }
+  return candidates
+}
+
+export async function auditLocalCloudPhotos(profile:string,owner:string) {
+  const db = await openArchiveDb()
+  const fileIds = new Set<string>()
+  let invalid = 0
+  for (const table of new Set(Object.values(photoTables))) {
+    const cover = table === 'wishlist'
+    const projection = cover
+      ? `json_array(json_object('path',json_extract(data,'$.cover_path'),'url',json_extract(data,'$.cover_url'),'fileId',json_extract(data,'$.cover_file_id')))`
+      : `coalesce(json_extract(data,'$.images'),json_extract(data,'$.image_urls'),json_extract(data,'$.payload.images'),'[]')`
+    let cursor = ''
+    for (;;) {
+      const rows = await db.select<{uuid:string,refs:string}>(`SELECT uuid,${projection} AS refs FROM ${table}
+        WHERE profile_id=? AND deleted_at IS NULL AND uuid>? ORDER BY uuid LIMIT 100`,[profile,cursor])
+      for (const row of rows) {
+        const refs = JSON.parse(row.refs)
+        if (!Array.isArray(refs)) continue
+        for (const image of refs) {
+          if (!imageKitPhotoId(image?.path)) continue
+          const { url,fileId } = imageKitMetadata(image)
+          if (!url?.includes('/xingxuji-private/'+owner+'/') || !fileId || fileIds.has(fileId)) invalid++
+          if (fileId) fileIds.add(fileId)
+        }
+      }
+      if (rows.length < 100) break
+      cursor = rows.at(-1)!.uuid
+    }
+  }
+  return invalid
+}
+
+export async function readPhotoSource(source,profile:string) {
+  if (!Object.hasOwn(photoTables,source?.kind) || !uuidPattern.test(source?.uuid)) return null
+  const [row] = await (await openArchiveDb()).select<PhotoFile>(`SELECT * FROM photo_files
+    WHERE profile_id=? AND kind=? AND uuid=? AND original IS NOT NULL AND deleted_at IS NULL`,[profile,source.kind,source.uuid])
+  const blob = row && validPhotoFile(row) ? await (await archiveFiles()).read(row.original!) : null
+  return blob ? webp(blob) : null
+}
+
+export async function removePhotoSource(source,profile:string) {
+  const db = await openArchiveDb()
+  const [row] = await db.select<PhotoFile>('SELECT * FROM photo_files WHERE profile_id=? AND kind=? AND uuid=? AND deleted_at IS NULL',
+    [profile,source.kind,source.uuid])
+  if (!row || !validPhotoFile(row)) return
+  const files = await archiveFiles()
+  for (const path of manifestPaths(row)) await files.remove(path)
+  await db.execute('DELETE FROM photo_files WHERE profile_id=? AND kind=? AND uuid=? AND deleted_at IS NULL',[profile,source.kind,source.uuid])
 }
 
 export async function discardPhotoFiles(kind: string, recordId: string, paths: string[]) {

@@ -100,7 +100,7 @@ async function save() {
         <p v-if="mode === 'fulfill'" class="muted">感受与照片可以留空。</p>
       </template>
       <PhotoUploader ref="uploader" :kind="isWish ? 'wish-cover' : 'wish-log'" :record-id="id" :images="photos"
-        :limit="isWish ? 1 : 9" :disabled="working" @busy="photosBusy = $event" />
+        :limit="isWish ? 1 : 6" :disabled="working" @busy="photosBusy = $event" />
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
       <footer class="flex flex-wrap justify-end gap-2">
         <button type="button" class="btn btn-quiet wish-touch" :disabled="locked" @click="close">取消</button>

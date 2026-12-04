@@ -5,6 +5,6 @@ export const recordColumns = {
   social_record: 'id,user_id,title,type,custom_type,people,contact_ids,record_date,calendar_date,location,cost,feeling,content,images,tags,is_archived,created_at,updated_at',
   contacts: 'id,user_id,name,nickname,relation,birthday,birthday_calendar,birthday_event_id,birthday_sync,phone,address,images,note,tags,is_archived,created_at,updated_at',
   diary_entry: 'id,user_id,entry_date,calendar_date,title,content,mood,weather,images,tags,is_private,is_archived,word_count,created_at,updated_at',
-  wishlist: 'id,user_id,title,category,description,time_type,target_month,target_calendar,cover_url,cover_path,priority,status,fulfilled_at,fulfilled_note,is_archived,created_at,updated_at',
+  wishlist: 'id,user_id,title,category,description,time_type,target_month,target_calendar,cover_url,cover_path,cover_file_id,priority,status,fulfilled_at,fulfilled_note,is_archived,created_at,updated_at',
   wishlist_logs: 'id,user_id,wish_id,content,image_urls,kind,created_at,updated_at',
 }

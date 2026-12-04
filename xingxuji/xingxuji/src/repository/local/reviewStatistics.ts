@@ -100,7 +100,7 @@ async function period(start, annual) {
     query("SELECT mood,count(*) AS count FROM diary WHERE mood IS NOT NULL AND mood<>'' GROUP BY mood"),
     query('SELECT title FROM scoped_wishes WHERE done ORDER BY fulfilled_at DESC,uuid LIMIT 5'),
     query(`SELECT trim(j.value) AS name,count(*) AS count FROM life_events,json_each(life_events.data,'$.tags') j
-      WHERE j.type='text' AND trim(j.value)<>'' GROUP BY name ORDER BY count DESC,name LIMIT 5`),
+      WHERE j.type='text' AND trim(j.value)<>'' GROUP BY name ORDER BY count DESC,name LIMIT ?`, [...args, annual ? 10 : 5]),
   ])
   const series = Array(annual ? 12 : daysApart(start,end)).fill(0)
   for (const row of seriesRows) series[row.bucket] = row.seconds

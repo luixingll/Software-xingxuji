@@ -61,7 +61,7 @@ const achievements = computed(() => {
     <section class="panel review-block"><h3>年度纪录</h3><dl><template v-for="[label,v] in records" :key="label"><dt>{{ label }}</dt><dd>{{ v || dash }}</dd></template></dl></section>
     <section class="panel review-block"><h3>年度关键词</h3>
       <div v-if="report.tags.length" class="review-tags"><span class="tag" v-for="(tag,i) in report.tags" :key="tag.name"
-        :style="{fontSize: (1.15 - i * .075) + 'rem'}">{{ tag.name }} · {{ tag.count }}</span></div>
+        :style="{fontSize: Math.max(.8, 1.15 - i * .04) + 'rem'}">{{ tag.name }} · {{ tag.count }}</span></div>
       <p v-else class="muted">—</p>
     </section>
     <section v-if="previous.activity" class="panel review-block"><h3>与上年相比</h3>

@@ -5,7 +5,7 @@ import { formatDate } from '../../utils/chinadate.js'
 import { useRecordPhotos } from './useRecordPhotos.js'
 
 const props=defineProps({contact:{type:Object,required:true}, detail:Boolean})
-const {images,refreshExpiredPhoto}=useRecordPhotos(()=>props.contact)
+const {photoView,images,refreshExpiredPhoto}=useRecordPhotos(()=>props.contact,true)
 const broken=ref(false)
 watch(()=>images.value[0]?.url,()=>{broken.value=false})
 const hue=computed(()=>[...props.contact.id].reduce((hash,char)=>(hash*31+char.charCodeAt(0))%360,0))
@@ -19,9 +19,9 @@ const birthday=computed(()=>{
 
 <template>
   <div class="contact-summary">
-    <span class="contact-avatar" :style="{'--avatar-hue':hue}" aria-hidden="true">
+    <span ref="photoView" class="contact-avatar" :style="{'--avatar-hue':hue}" aria-hidden="true">
       {{ [...contact.name][0] }}
-      <img v-if="images[0]?.url && !broken" :src="images[0].url" alt="" loading="lazy"
+      <img v-if="images[0]?.url && !broken" :src="images[0].url" alt="" loading="lazy" decoding="async"
         @error="broken=true;refreshExpiredPhoto(images[0])" />
     </span>
     <span class="min-w-0 flex-1 grid gap-1">

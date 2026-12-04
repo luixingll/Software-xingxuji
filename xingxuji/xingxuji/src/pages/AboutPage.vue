@@ -3,7 +3,8 @@ import { onBeforeUnmount, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { author, authorFeedbackTemplate } from '../config/author.js'
 import { copyText } from '../utils/clipboard.js'
-import { isNativeApp } from '../utils/platform.ts'
+import { openExternal } from '../utils/openExternal.js'
+import { isNativePlatform } from '../utils/platform.ts'
 
 defineProps({ standalone: Boolean })
 
@@ -28,15 +29,14 @@ async function copy(value, message = '已复制') {
   if (request === action) announce(copied ? message : '复制失败，请手动选择', !copied)
 }
 
-async function openRepository(event) {
-  if (!isNativeApp()) return
+async function openLink(event, url) {
+  if (!isNativePlatform()) return
   event.preventDefault()
   const request = ++action
   try {
-    const { Browser } = await import('@capacitor/browser')
-    await Browser.open({ url: author.repositoryUrl })
+    await openExternal(url)
   } catch {
-    if (request === action) announce('暂时无法打开仓库，请复制链接后在浏览器中打开。', true)
+    if (request === action) announce('未能打开浏览器，请手动复制网址。', true)
   }
 }
 
@@ -52,7 +52,9 @@ onBeforeUnmount(() => { action++; clearTimeout(toastTimer) })
         <h1 id="author-name">{{ author.name }}</h1>
         <p>{{ author.role }}</p>
       </header>
-      <p class="author-introduction">{{ author.introduction }}</p>
+      <div class="author-introduction">
+        <p v-for="paragraph in author.introduction" :key="paragraph">{{ paragraph }}</p>
+      </div>
 
       <section class="author-section" aria-labelledby="author-contact">
         <h2 id="author-contact">联系方式</h2>
@@ -70,7 +72,7 @@ onBeforeUnmount(() => { action++; clearTimeout(toastTimer) })
           <div class="author-contact-row">
             <dt>GitHub 仓库</dt>
             <dd><a class="text-button author-contact-link" :href="author.repositoryUrl" target="_blank" rel="noopener noreferrer"
-              @click="openRepository">{{ author.repository }}</a></dd>
+              @click="openLink($event, author.repositoryUrl)">{{ author.repositoryUrl }}</a></dd>
             <dd><button class="btn btn-quiet" type="button" aria-label="复制仓库链接" @click="copy(author.repositoryUrl)">复制</button></dd>
           </div>
         </dl>
@@ -104,7 +106,7 @@ onBeforeUnmount(() => { action++; clearTimeout(toastTimer) })
 }
 .author-home { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 8px; }
 .author-card { padding: clamp(16px, 4vw, 32px); }
-.author-introduction { font-size: 15px; line-height: 1.85; }
+.author-introduction { display: grid; gap: 0.65rem; font-size: 15px; line-height: 1.85; }
 .author-section { margin-top: 22px; padding-top: 19px; border-top: 1px solid var(--line); }
 .author-section h2 { font: 700 17px/1.45 var(--serif); }
 .author-contacts { display: grid; gap: 4px; margin-top: 8px; }

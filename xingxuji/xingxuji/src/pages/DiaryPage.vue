@@ -2,9 +2,9 @@
 import { optimisticUpdate } from '../lib/optimisticUpdate.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
-import { activeArchiveId } from '../repository/index.ts'
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, List, NotebookPen, PencilLine, Search } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import DiaryCalendar from '../components/diary/DiaryCalendar.vue'
 import DiaryCard from '../components/diary/DiaryCard.vue'
 import DiaryEditor from '../components/diary/DiaryEditor.vue'
@@ -16,6 +16,12 @@ import { rememberedMonth, rememberMonth } from '../utils/chinadate.js'
 import { deleteDiary, fetchDiaryDay, fetchDiaryOverview, readDiaryDraft, setDiaryArchived } from '../repository/index.ts'
 import './diary.css'
 
+const route = useRoute()
+const router = useRouter()
+const day = computed(() => typeof route.query.day === 'string' ? route.query.day : '')
+const detail = ref(null)
+const detailLoading = ref(false)
+const detailError = ref('')
 const today = ref(localDate())
 const monthKey = 'xingxuji:calendar:diary'
 const month = ref(rememberedMonth(monthKey,today.value))
@@ -43,6 +49,7 @@ const appliedTerm = computed(() => view.value === 'timeline' ? term.value : '')
 const formatter = new Intl.NumberFormat('zh-CN')
 let queryVersion = 0
 let editVersion = 0
+let detailVersion = 0
 let timer
 let unsubscribe
 
@@ -88,15 +95,36 @@ watch(search, value => {
 })
 watch([view, month, term, filter, page, archiveOpen, archivePage], () => refresh(true))
 
+async function refreshDetail() {
+  const version = ++detailVersion
+  if (!day.value) { detail.value = null; return }
+  detailError.value = ''
+  if (detail.value?.entry_date !== day.value) detailLoading.value = true
+  try {
+    const row = /^\d{4}-\d{2}-\d{2}$/.test(day.value) ? await fetchDiaryDay(day.value) : null
+    if (version === detailVersion) detail.value = row
+  } catch (cause) {
+    if (version === detailVersion) detailError.value = cause.message || '暂时无法读取日记。'
+  } finally {
+    if (version === detailVersion) detailLoading.value = false
+  }
+}
+
+function openDetail(day) { return router.push({ query:{ ...route.query, day } }) }
+
+function refreshVisible() { return day.value ? refreshDetail() : refresh(true) }
+watch(day, refreshDetail, { immediate:true })
+
 onMounted(() => {
   void refresh()
-  unsubscribe = subscribeEntries(() => refresh(true))
+  unsubscribe = subscribeEntries(refreshVisible)
 })
 
 onBeforeUnmount(() => {
   unsubscribe?.()
   queryVersion++
   editVersion++
+  detailVersion++
   clearTimeout(timer)
 })
 
@@ -132,7 +160,7 @@ async function edit(day, calendar = null) {
 function closeEditor(result) {
   editing.value = null
   if (!result.saved) notice.value = '草稿已留在本机。'
-  void refresh(true)
+  void refreshVisible()
 }
 
 function applyFilter(value) {
@@ -152,6 +180,7 @@ async function archive(row) {
     await setDiaryArchived(row, !row.is_archived)
     notice.value = row.is_archived ? '已取消归档。' : '日记已归档。'
     await refresh(true)
+    if (day.value) await refreshDetail()
   } catch (cause) { revert(); actionError.value = cause.message }
   finally { busy.value = false }
 }
@@ -179,6 +208,7 @@ async function confirmDelete() {
     deleteDialog.value.close()
     deleting.value = null
     notice.value = '日记已删除。'
+    if (day.value) await router.replace('/diary')
     await refresh(true)
   } catch (cause) { actionError.value = cause.message }
   finally { busy.value = false }
@@ -186,7 +216,17 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <section class="diary-page" aria-labelledby="diary-heading">
+  <section v-if="day" class="diary-page" aria-labelledby="diary-detail-heading">
+    <PageHeader :eyebrow-icon="NotebookPen" eyebrow-text="朝夕簿" title="日记详情" title-id="diary-detail-heading"
+      show-back back-label="朝夕簿" back-to="/diary" />
+    <p v-if="notice" class="muted" role="status">{{ notice }}</p>
+    <p v-if="actionError && !deleting" class="status-error" role="alert">{{ actionError }}</p>
+    <LoadState v-if="detailLoading" state="loading" />
+    <LoadState v-else-if="detailError" state="error" :message="detailError" @retry="refreshDetail" />
+    <DiaryCard v-else-if="detail" :entry="detail" :busy="busy || opening" detail @edit="edit" @archive="archive" @remove="askDelete" />
+    <LoadState v-else state="empty" message="找不到这篇日记。" />
+  </section>
+  <section v-else class="diary-page" aria-labelledby="diary-heading">
     <PageHeader class="diary-page-heading" :eyebrow-icon="NotebookPen" eyebrow-text="日记"
       title="朝夕簿" title-id="diary-heading" subtitle="一天一篇，留给后来的自己。" />
     <div class="panel diary-today overflow-hidden">
@@ -230,7 +270,7 @@ async function confirmDelete() {
         <p v-if="!data.active.total" class="panel diary-empty muted">{{ term || filter !== 'all' ? '没有符合条件的日记。' : '还没有日记。' }}</p>
         <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="data.active.rows" :total="data.active.total" :load-page="number => loadNext('active',number)">
           <template #default="{ row: entry }">
-            <DiaryCard :entry="entry" :term="term" :busy="busy || opening" @edit="edit" @archive="archive" @remove="askDelete" />
+            <DiaryCard :entry="entry" :term="term" :busy="busy || opening" @view="openDetail" @edit="edit" @archive="archive" @remove="askDelete" />
           </template>
         </PagedFeed>
       </template>
@@ -245,7 +285,7 @@ async function confirmDelete() {
           <p v-if="!data.archived.total" class="muted diary-empty">暂无归档日记。</p>
           <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="data.archived.rows" :total="data.archived.total" :load-page="number => loadNext('archived',number)">
             <template #default="{ row: entry }">
-              <DiaryCard :entry="entry" :term="appliedTerm" :busy="busy || opening" @edit="edit" @archive="archive" @remove="askDelete" />
+              <DiaryCard :entry="entry" :term="appliedTerm" :busy="busy || opening" @view="openDetail" @edit="edit" @archive="archive" @remove="askDelete" />
             </template>
           </PagedFeed>
         </div>
@@ -261,7 +301,7 @@ async function confirmDelete() {
 
   <dialog ref="deleteDialog" class="panel diary-delete-dialog" aria-labelledby="diary-delete-heading" @cancel.prevent="cancelDelete">
     <h2 id="diary-delete-heading">删除这篇日记？</h2>
-    <p>{{ deleting?.entry_date }} 的{{ activeArchiveId ? '日记与照片将移入回收站，保留 30 天。' : '日记、照片与本机草稿将一并删除。删除后不可恢复。' }}</p>
+    <p>{{ deleting?.entry_date }} 的日记将进入回收站，30 天内可恢复。到期后会清理关联图片。</p>
     <p v-if="actionError" class="status-error" role="alert">{{ actionError }}</p>
     <footer class="flex flex-wrap justify-end gap-2">
       <button type="button" class="btn btn-quiet diary-touch" :disabled="busy" autofocus @click="cancelDelete">取消</button>
@@ -269,5 +309,5 @@ async function confirmDelete() {
     </footer>
   </dialog>
   <DiaryEditor v-if="editing" :key="editing.key" :day="editing.day" :entry="editing.entry" :calendar="editing.calendar" :remote-available="editing.remoteAvailable"
-    @close="closeEditor" @saved="refresh(true)" @reload="edit(editing.day)" />
+    @close="closeEditor" @saved="refreshVisible" @reload="edit(editing.day)" />
 </template>

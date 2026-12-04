@@ -43,7 +43,7 @@ const write = (modules, fn) => async (...args) => {
   try { return await fn(...args) }
   finally { invalidatePages('stats',...modules) }
 }
-const dashboardQuery = read('home','summary',entries.dashboardSummary)
+const dashboardQuery = read('home','summary',async page => ({ ...await entries.dashboardSummary(page), fetchedAt: Date.now() }))
 const studyQuery = read('study','stats',entries.focusStatistics)
 const rangeQuery = read('stats','range',range => repository.statSummary(range))
 
@@ -67,6 +67,7 @@ export const calendarStatistics = read('calendar','day-stats',entries.calendarSt
 export const habitStatistics = read('calendar','habit-stats',entries.habitStatistics)
 export const listImportantDays = read('calendar','important-days',entries.listImportantDays)
 export const socialOverview = read('social','overview',entries.socialOverview)
+export const socialTypeCounts = read('social','type-counts',entries.socialTypeCounts)
 export const fetchDiaryOverview = read('diary','overview',diaries.fetchDiaryOverview)
 export const fetchWishlist = read('wishlist','overview',wishes.fetchWishlist)
 export const fetchWishLogs = read('wishlist','log-page',wishes.fetchWishLogs)

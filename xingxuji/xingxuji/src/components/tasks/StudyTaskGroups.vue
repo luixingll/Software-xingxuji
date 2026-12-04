@@ -1,11 +1,12 @@
 <script setup>
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Plus } from 'lucide-vue-next'
 import PagedFeed from '../PagedFeed.vue'
 import LoadState from '../LoadState.vue'
 import TaskForm from './TaskForm.vue'
 import TaskRow from './TaskRow.vue'
-import { listTasks, removeTask, saveTask, subscribeEntries } from '../../repository/index.ts'
+import { listTasks, readDashboardTask, removeTask, saveTask, subscribeEntries } from '../../repository/index.ts'
 import { localDate } from '../../lib/dates.js'
 import { startTaskClock } from '../../lib/taskClock.js'
 
@@ -17,6 +18,36 @@ const today = ref(localDate())
 const loading = ref(false)
 const error = ref('')
 const changes = reactive(new Set())
+const route = useRoute()
+const selectedId = computed(() => route.name === 'study' && typeof route.query.task === 'string' ? route.query.task : '')
+const selected = ref(null)
+const selectedPanel = ref(null)
+const selectionMessage = ref('')
+let selectionRequest = 0
+async function refreshSelection(scroll = false) {
+  const version = ++selectionRequest
+  const id = selectedId.value
+  if (!id) return
+  try {
+    const row = await readDashboardTask(id)
+    if (version !== selectionRequest || id !== selectedId.value) return
+    selected.value = row
+    selectionMessage.value = row ? '' : '这条任务已移除或无法访问。'
+  } catch {
+    if (version !== selectionRequest) return
+    selectionMessage.value = '暂时无法读取这条任务。'
+  }
+  if (scroll && version === selectionRequest) {
+    await nextTick()
+    selectedPanel.value?.focus({ preventScroll:true })
+    selectedPanel.value?.scrollIntoView({ block:'center' })
+  }
+}
+watch(selectedId, () => {
+  selected.value = null
+  selectionMessage.value = ''
+  void refreshSelection(true)
+}, { immediate:true })
 const definitions = [
   { id: 'today', label: '待办 · 今天' },
   { id: 'overdue', label: '过往待办' },
@@ -50,13 +81,14 @@ function refresh(date) {
 function connect() {
   if (stopClock) return
   stopClock = startTaskClock(refresh)
-  unsubscribe = subscribeEntries(() => load(), { visibility: false, poll: false })
+  unsubscribe = subscribeEntries(() => { void load(); void refreshSelection(!selected.value) }, { visibility: false, poll: false })
 }
 function disconnect() {
   stopClock?.()
   stopClock = undefined
   unsubscribe?.()
   request++
+  selectionRequest++
 }
 onMounted(connect)
 onActivated(connect)
@@ -91,6 +123,13 @@ async function change(task, patch) {
       <button v-if="!archived" class="btn btn-quiet" type="button" :aria-expanded="form" @click="form = !form"><Plus :size="16" /> 添加任务</button>
     </header>
     <TaskForm v-if="form" class="mt-3" :date="today" @cancel="form = false" @saved="form = false" />
+    <section v-if="selectedId" ref="selectedPanel" tabindex="-1" class="selected-task" aria-label="今日动态中的任务">
+      <h3>今日动态中的任务</h3>
+      <TaskRow v-if="selected" as="div" :task="selected" :busy="changes.has(selected.id)"
+        @toggle="change(selected, { status:selected.status === 'done' ? 'pending' : 'done' })" />
+      <p v-else role="status">{{ selectionMessage || '正在读取任务…' }}</p>
+      <button v-if="selectionMessage" type="button" class="btn btn-quiet" @click="refreshSelection()">重新加载</button>
+    </section>
     <p v-if="error" class="status-error" role="alert">{{ error }}</p>
     <section v-for="group in groups" :key="group.id" class="task-group">
       <h3 v-if="group.id !== 'future'">{{ group.label }}（{{ results[group.id]?.total ?? 0 }}）</h3>
@@ -126,5 +165,6 @@ h2, h3 { font-weight: 700; }
 h2 { font-size: 1.1rem; }
 h3 { margin: 0 0 .35rem; font-size: .9rem; }
 .task-group { margin-top: .9rem; }
+.selected-task { margin-top: .75rem; padding: .75rem; border: 1px solid var(--accent); border-radius: .75rem; }
 :deep(.task-list) { list-style: none; padding: 0; margin: 0; }
 </style>

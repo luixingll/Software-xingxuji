@@ -2,16 +2,19 @@ import { readArchive, writeArchive } from './archiveStorage.js'
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { pinia, useProfileStore } from '../stores/accountStores.js'
-import { setProfileTabHandler, supabase, user } from './supabase.js'
+import { cloudUser, setProfileTabHandler, supabase, user } from './supabase.js'
 import { publishTabEvent } from './tabEvents.js'
 import { formatDuration } from '../utils/format.js'
-import { AVATAR_MAX_BYTES } from './avatarImage.js'
+import { AVATAR_MAX_BYTES, readLocalAvatar, saveLocalAvatar } from './avatarImage.js'
+import { newImageKitPhotoId } from './imageKitIdentity.js'
+import { queueWebAvatar, resolveImageKitAvatar, supersedeWebAvatar, uploadImageKitAvatar } from './imageKitPhotos.js'
 import { localActiveRecordCount } from './data.js'
 import { fetchWishlist } from './wishlistData.js'
-import { activeArchiveId, localArchiveReady, localRepository, patchLocalProfile } from '../repository/local/index.ts'
+import { activeArchiveId, localArchiveReady, localRepository, migrateLegacyProfileAvatar, patchLocalProfile } from '../repository/local/index.ts'
+import { archiveProfileBinding } from '../repository/local/sync.ts'
 
 const storageKey = id => `xingxuji:profile:${id}`
-const storedFields = 'id,nickname,avatar_url,bio,motto,birthday,birthday_calendar,location,theme,duration_mode,created_at,updated_at'
+const storedFields = 'id,nickname,avatar_url,avatar_file_id,bio,motto,birthday,birthday_calendar,location,theme,duration_mode,registered_at,created_at,updated_at'
 const { profile: accountProfile, loading: profileLoading, error: profileError } = storeToRefs(useProfileStore(pinia))
 export { accountProfile, profileLoading, profileError }
 export const profileThemePreview = ref(null)
@@ -19,7 +22,45 @@ const quickPreview = ref(null)
 const initialTheme = readInitialTheme()
 export const profileTheme = computed(() => quickPreview.value ?? profileThemePreview.value ?? accountProfile.value?.theme ?? initialTheme)
 export const profileName = computed(() => accountProfile.value?.nickname || user.value?.email?.split('@')[0] || '星旅人')
-export const profileAvatar = computed(() => accountProfile.value?.avatar_url ?? '')
+const boundProfile = computed(() => archiveProfileBinding.value?.profile === activeArchiveId.value ? archiveProfileBinding.value : null)
+const useBoundAvatar = computed(() => {
+  const bound = boundProfile.value
+  return Boolean(bound?.identity && accountProfile.value?.avatar_sync_owner !== bound.account)
+})
+export const profileAvatarCloud = computed(() => Boolean(supabase || useBoundAvatar.value))
+const avatarSpec = computed(() => {
+  const row = accountProfile.value
+  if (!supabase && !cloudUser.value) return { path:row?.avatar_local_path,cacheOnly:true }
+  if (useBoundAvatar.value) {
+    const { avatar:url, fileId } = boundProfile.value.identity
+    return { url, fileId, owner:boundProfile.value.account, path:row?.avatar_local_path }
+  }
+  return { url:row?.avatar_url, fileId:row?.avatar_file_id, owner:boundProfile.value?.account ?? (supabase ? user.value?.id : row?.avatar_cloud_owner),
+    path:row?.avatar_local_path, cacheOnly:!supabase && !boundProfile.value }
+})
+export const profileAvatar = ref('')
+export const profileHasAvatar = computed(() => Boolean(avatarSpec.value.path || avatarSpec.value.url))
+export const profileRegisteredAt = computed(() => {
+  if (supabase) return accountProfile.value?.registered_at ?? accountProfile.value?.created_at ?? user.value?.created_at
+  return cloudUser.value ? boundProfile.value?.identity?.registeredAt ?? cloudUser.value.created_at : accountProfile.value?.created_at
+})
+
+export async function loadProfileAvatar(original=false, signal, options={}) {
+  const { url,fileId,owner,path,cacheOnly } = avatarSpec.value
+  const local = async () => {
+    const blob = await readLocalAvatar(path,activeArchiveId.value).catch(() => null)
+    return blob && !signal?.aborted ? URL.createObjectURL(blob) : ''
+  }
+  if (original && path && (!url || url.endsWith('/'+path.split('/').at(-1)))) {
+    const source = await local()
+    if (source) return source
+  }
+  if (url && fileId && owner) {
+    const source = await resolveImageKitAvatar(url,owner,{ original,signal,cacheOnly:cacheOnly || options.cacheOnly }).catch(() => '')
+    if (source) return source
+  } else if (url && /^https:\/\//.test(url) && !cacheOnly && !options.cacheOnly) return url
+  return local()
+}
 export const profileDurationMode = computed(() => accountProfile.value?.duration_mode ?? 'smart')
 export const formatAccountDuration = seconds => formatDuration(seconds, profileDurationMode.value).text
 let loadVersion = 0
@@ -35,6 +76,7 @@ function checked({ data, error }) {
 }
 
 async function localProfile(id) {
+  if (activeArchiveId.value) await migrateLegacyProfileAvatar(activeArchiveId.value)
   const stored = readArchive(storageKey(id))
   if (stored) return JSON.parse(stored)
   const timestamp = new Date().toISOString()
@@ -57,8 +99,8 @@ export async function loadProfile() {
       accountProfile.value = row
       profileError.value = ''
     }
-  } catch (cause) {
-    if (version === loadVersion) profileError.value = `暂时无法读取个人资料。 ${cause.message}`
+  } catch {
+    if (version === loadVersion) profileError.value = '资料同步失败，本地内容不受影响'
   } finally {
     if (version === loadVersion) profileLoading.value = false
   }
@@ -66,6 +108,15 @@ export async function loadProfile() {
 
 export function startProfileSync() {
   let channel
+  const stopAvatar = watch([() => activeArchiveId.value, () => JSON.stringify(avatarSpec.value)], async (_, __, onCleanup) => {
+    const controller = new AbortController()
+    let source = ''
+    onCleanup(() => { controller.abort(); if (source.startsWith('blob:')) URL.revokeObjectURL(source) })
+    profileAvatar.value = ''
+    source = await loadProfileAvatar(false,controller.signal)
+    if (!controller.signal.aborted) profileAvatar.value = source
+    else if (source.startsWith('blob:')) URL.revokeObjectURL(source)
+  }, { immediate:true })
   const stop = watch([() => user.value?.id, activeArchiveId], ([id]) => {
     loadVersion++
     accountProfile.value = null
@@ -87,6 +138,7 @@ export function startProfileSync() {
   window.addEventListener('xingxuji:archive', refresh)
   return () => {
     stop()
+    stopAvatar()
     loadVersion++
     stopTabs()
     if (channel) void supabase.removeChannel(channel)
@@ -107,6 +159,7 @@ export function patchProfile(patch, editVersion) {
     let row
     try {
       if (supabase) {
+        if (Object.hasOwn(patch,'avatar_url')) await supersedeWebAvatar(id)
         const query = supabase.from('profiles').update(patch).eq('id', id)
         row = checked(await (expected ? query.eq('updated_at', expected) : query).select(storedFields).maybeSingle())
         if (!row) throw new Error('记录已在别处更新，请刷新后重试。')
@@ -148,18 +201,16 @@ export async function uploadAvatar(blob) {
   if (!blob?.size || blob.size > AVATAR_MAX_BYTES || blob.type !== 'image/webp') {
     throw new Error('头像需为 100 KB 以内的 WebP。')
   }
-  if (!supabase) {
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += 16_384) binary += String.fromCharCode(...bytes.subarray(i, i + 16_384))
-    return `data:${blob.type};base64,${btoa(binary)}`
+  const assetId = newImageKitPhotoId()
+  if (!supabase) return { avatar_local_path:await saveLocalAvatar(activeArchiveId.value,assetId,blob),avatar_url:null,avatar_file_id:null }
+  try {
+    const asset = await uploadImageKitAvatar(supabase,id,assetId,blob)
+    return { avatar_url:asset.url,avatar_file_id:asset.fileId }
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500 && error.status !== 429) throw error
+    await queueWebAvatar(id,assetId,blob,accountProfile.value?.updated_at)
+    return null
   }
-  const bucket = supabase.storage.from('avatars')
-  const path = `${id}/avatar.webp`
-  checked(await bucket.upload(path, await blob.arrayBuffer(), { upsert: true, cacheControl: '60', contentType: 'image/webp' }))
-  const url = new URL(bucket.getPublicUrl(path).data.publicUrl)
-  url.searchParams.set('v', String(Date.now()))
-  return url.href
 }
 
 export async function getProfileRecordCount() {

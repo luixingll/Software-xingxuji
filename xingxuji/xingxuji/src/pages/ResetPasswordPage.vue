@@ -3,7 +3,7 @@ import { Orbit } from 'lucide-vue-next'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import RecoveryDialog from '../components/auth/RecoveryDialog.vue'
-import { createRecoveryClient, signOut } from '../repository/index.ts'
+import { createRecoveryClient, signOut } from '../lib/supabase.js'
 import { passwordIsValid, takeRecoveryToken } from '../lib/passwordRecovery.js'
 
 const router = useRouter()

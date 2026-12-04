@@ -1,10 +1,14 @@
 <script setup>
 import { appStore } from '../../stores/appStore.js'
+import { reportRecordSave, saveScope } from '../../lib/recordSaveStatus.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, GripVertical, ImagePlus, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Camera as CameraIcon, GripVertical, ImagePlus, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { prepareRecordPhoto } from '../../lib/photos.js'
+import { imageKitReceipt, imageKitSettings, imageKitUploadWarning, prepareImageKitPhoto, queueWebPhotoAttachments } from '../../lib/imageKitPhotos.js'
+import { imageKitPhotoId } from '../../lib/imageKitIdentity.js'
+import { imageKitRemoval, rememberImageKitRemovals } from '../../lib/imageKitPhotoRecovery.js'
 import { discardRecordPhotos, normalizePhotoImages, releasePhotoImages, resolvePhotoImages, uploadRecordPhoto } from '../../repository/index.ts'
-import { safeImageUrl } from './recordKinds.js'
+import CenteredDialog from '../CenteredDialog.vue'
 
 const props = defineProps({
   images: { type: Array, default: () => [] },
@@ -14,6 +18,7 @@ const props = defineProps({
   heading: { type:String, default:'' },
   disabled: Boolean,
   preserveDraft: Boolean,
+  artwork: Boolean,
   stagedPaths: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['busy', 'change'])
@@ -21,13 +26,17 @@ const label = computed(() => props.heading || (({ movie: '观影照片', trip: '
 const fileInput = ref(null)
 const picking = ref(false)
 const addError = ref('')
-const link = ref('')
 const grabbed = ref(null)
 const dropTarget = ref(null)
+const removalConfirmation = ref(null)
 let sequence = 0
 let running = false
 let disposed = false
 let committing = false
+let pendingCommit = []
+let savingScope
+let removed = []
+let pendingRemovals = []
 let resolved = []
 
 function createItem(photo = null, file = null) {
@@ -42,6 +51,7 @@ function createItem(photo = null, file = null) {
     state: photo ? 'ready' : 'queued',
     staged: Boolean(photo?.path && props.stagedPaths.includes(photo.path)),
     progress: null,
+    imageKit: file ? imageKitSettings.value : null,
     error: '',
   }
 }
@@ -59,6 +69,7 @@ if (props.preserveDraft) {
 }
 
 onMounted(async () => {
+  window.addEventListener('xingxuji:imagekit-change',refreshQueuedPhotos)
   const existing = [...items.value]
   if (!existing.some(item => item.photo?.path)) return
   try {
@@ -74,11 +85,22 @@ onMounted(async () => {
       const photo = byPath.get(item.photo.path)
       item.preview = photo?.url ?? ''
       item.previewManaged = Boolean(photo?.managed)
+      item.previewImageKit = Boolean(photo?.imageKit)
     }
   } catch {
     // Persisted selections can still be edited if a preview is temporarily unavailable.
   }
 })
+
+async function refreshQueuedPhotos() {
+  for (const item of items.value.filter(item=>item.error === imageKitUploadWarning && item.photo?.path)) {
+    const receipt = await imageKitReceipt(item.photo.path).catch(()=>null)
+    if (receipt && !disposed) {
+      item.photo = { ...item.photo,...receipt }
+      item.error = ''
+    }
+  }
+}
 
 function forget(item) {
   if (item.localPreview) URL.revokeObjectURL(item.localPreview)
@@ -105,6 +127,7 @@ function cleanupInBackground() {
 
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('xingxuji:imagekit-change',refreshQueuedPhotos)
   for (const item of items.value) {
     if (item.localPreview) URL.revokeObjectURL(item.localPreview)
   }
@@ -120,15 +143,17 @@ async function processQueue() {
       try {
         if (!item.blob) {
           item.state = 'compressing'
-          item.blob = await prepareRecordPhoto(item.file)
+          item.blob = item.imageKit ? await prepareImageKitPhoto(item.file,item.imageKit) : await prepareRecordPhoto(item.file)
           if (disposed) break
           item.localPreview = URL.createObjectURL(item.blob)
           item.preview = item.localPreview
         }
         item.state = 'uploading'
-        item.photo = await uploadRecordPhoto(props.kind, props.recordId, item.blob, progress => {
+        const { queued, ...photo } = await uploadRecordPhoto(props.kind, props.recordId, item.blob, progress => {
           item.progress = Number.isFinite(progress) && progress > 0 && progress < 100 ? progress : null
-        })
+        },item.imageKit, notice => { item.error = notice })
+        item.photo = photo
+        item.error = queued ? imageKitUploadWarning : ''
         item.staged = true
         item.state = 'ready'
         item.blob = null
@@ -176,13 +201,8 @@ async function selectImages() {
     let failed = false
     for (const image of results.slice(0, available)) {
       if (disposed) return
-      try {
-        if (!image.webPath) throw new Error()
-        const response = await fetch(image.webPath)
-        if (!response.ok) throw new Error()
-        const blob = await response.blob()
-        queueFiles([new File([blob], 'album-photo', { type: blob.type.startsWith('image/') ? blob.type : 'image/jpeg' })])
-      } catch { failed = true }
+      try { await queueNativeImage(image) }
+      catch { failed = true }
     }
     if (failed) addError.value = '部分照片无法读取，请重新选择。'
   } catch (cause) {
@@ -190,24 +210,24 @@ async function selectImages() {
   } finally { picking.value = false }
 }
 
-function addLink() {
-  if (props.disabled) return
-  if (items.value.length >= props.limit) {
-    addError.value = `最多添加 ${props.limit} 张照片。`
-    return
-  }
-  const url = safeImageUrl(link.value.trim())
-  if (!url) {
-    addError.value = '请输入以 http 或 https 开头的图片链接。'
-    return
-  }
-  if (items.value.some(item => !item.photo?.path && item.photo?.url === url)) {
-    addError.value = '这张图片已在列表中。'
-    return
-  }
-  items.value.push(createItem({ url, path: null, caption: '' }))
-  link.value = ''
+async function queueNativeImage(image) {
+  if (!image.webPath) throw new Error('无法读取照片。')
+  const response = await fetch(image.webPath)
+  if (!response.ok) throw new Error('无法读取照片。')
+  const blob = await response.blob()
+  queueFiles([new File([blob],'照片',{ type:blob.type.startsWith('image/') ? blob.type : 'image/jpeg' })])
+}
+
+async function takePhoto() {
+  if (picking.value || props.disabled || items.value.length >= props.limit) return
   addError.value = ''
+  picking.value = true
+  try {
+    const { Camera } = await import('@capacitor/camera')
+    await queueNativeImage(await Camera.takePhoto({ quality:100,saveToGallery:false }))
+  } catch (error) {
+    if (!/cancel/i.test(error?.code || error?.message || '')) addError.value = '无法拍照，请检查相机权限。'
+  } finally { picking.value = false }
 }
 
 function retry(item) {
@@ -219,6 +239,16 @@ function retry(item) {
 
 async function remove(item) {
   if (!item.staged) {
+    let photo = { ...item.photo,caption:item.caption }
+    if (!photo.fileId && imageKitPhotoId(photo.path)) {
+      const receipt = await imageKitReceipt(photo.path).catch(()=>null)
+      if (receipt) photo = { ...photo,...receipt }
+    }
+    const entry = imageKitRemoval(props.kind,props.recordId,photo,props.artwork)
+    if (entry) {
+      if (items.value.includes(item)) removalConfirmation.value = {item,entry}
+      return
+    }
     forget(item)
     return
   }
@@ -231,6 +261,14 @@ async function remove(item) {
     item.state = 'ready'
     item.error = error.message || '暂时无法删除这张照片，请重试。'
   }
+}
+
+function confirmRemoval() {
+  const confirmation = removalConfirmation.value
+  if (!confirmation) return
+  removed.push(confirmation.entry)
+  forget(confirmation.item)
+  removalConfirmation.value = null
 }
 
 function move(key, index) {
@@ -282,11 +320,27 @@ function beginSave({ readyOnly = false } = {}) {
   if (!readyOnly && items.value.some(item => item.state !== 'ready')) throw new Error('请重试上传失败的照片，或移除后再保存。')
   if (items.value.length > Math.max(props.limit, props.images.length)) throw new Error(`请保留最多 ${props.limit} 张照片后再保存。`)
   committing = true
-  return selection.value
+  savingScope = saveScope()
+  pendingRemovals = removed.slice()
+  if (appStore.localArchive) return selection.value
+  pendingCommit = selection.value.filter(photo=>imageKitPhotoId(photo.path) && !photo.fileId)
+  return selection.value.filter(photo=>!pendingCommit.includes(photo))
 }
 
 function finishSave(success) {
   committing = false
+  if (success && savingScope === saveScope()) {
+    const attachments = pendingCommit.length
+      ? queueWebPhotoAttachments(props.kind,props.recordId,pendingCommit,props.artwork).then(() => true, () => false)
+      : Promise.resolve(true)
+    reportRecordSave(savingScope,props.kind,props.recordId,selection.value,attachments)
+  }
+  pendingCommit = []
+  if (success && pendingRemovals.length) {
+    void rememberImageKitRemovals(pendingRemovals).catch(()=>{})
+    removed = removed.filter(entry=>!pendingRemovals.includes(entry))
+  }
+  pendingRemovals = []
   if (success) for (const item of items.value) item.staged = false
   if (disposed && !success && !props.preserveDraft) cleanupInBackground()
 }
@@ -298,22 +352,17 @@ defineExpose({ beginSave, finishSave, discard })
   <fieldset class="photo-uploader" :disabled="disabled">
     <legend>{{ label }}</legend>
     <div class="photo-uploader-toolbar">
-      <input ref="fileInput" class="sr-only" type="file" accept="image/*" :multiple="limit > 1" tabindex="-1"
+      <input ref="fileInput" class="sr-only" type="file" :accept="imageKitSettings ? 'image/jpeg,image/png,image/webp' : 'image/*'"
+        :multiple="limit > 1" tabindex="-1"
         :aria-label="`选择${label}`" @change="chooseFiles" />
       <button type="button" class="btn btn-quiet" :disabled="picking || items.length >= limit" @click="selectImages">
         <ImagePlus :size="17" aria-hidden="true" /> 选择照片
       </button>
+      <button v-if="imageKitSettings && appStore.platform.native" type="button" class="btn btn-quiet"
+        :disabled="picking || items.length >= limit" @click="takePhoto"><CameraIcon :size="17" aria-hidden="true" /> 拍照</button>
       <span class="muted">{{ items.length }} / {{ limit }} 张</span>
     </div>
 
-    <details v-if="kind === 'trip' || kind === 'wish-cover'" class="photo-link">
-      <summary>添加图片链接</summary>
-      <div class="photo-link-form">
-        <input v-model="link" class="field" inputmode="url" maxlength="2048" placeholder="https://" :aria-label="`${label}链接`"
-          @keydown.enter.prevent="addLink" />
-        <button type="button" class="btn btn-quiet" :disabled="items.length >= limit" @click="addLink">添加</button>
-      </div>
-    </details>
     <p v-if="addError" class="status-error" role="alert">{{ addError }}</p>
     <p v-if="transfers.length && uploadsDone !== transfers.length" class="muted photo-transfer-count" role="status">
       已上传 {{ uploadsDone }} / {{ transfers.length }} 张
@@ -323,9 +372,10 @@ defineExpose({ beginSave, finishSave, discard })
       <li v-for="(item, index) in items" :key="item.key" class="photo-item" :data-photo-key="item.key"
         :class="{ 'is-target': dropTarget === item.key && grabbed !== item.key }"
         @dragover.prevent="grabbed !== null && (dropTarget = item.key)" @drop.prevent="drop(item.key)">
-        <div class="photo-preview">
+        <div class="photo-preview" :class="{ 'photo-artwork': artwork || kind === 'wish-cover','photo-artwork-tall':kind === 'wish-cover' }">
           <div v-if="runningStates.has(item.state)" class="photo-skeleton" aria-hidden="true"></div>
-          <img v-else-if="item.preview && (appStore.platform.web || item.previewManaged || item.preview.startsWith('blob:'))" :src="item.preview" alt="" loading="lazy" referrerpolicy="no-referrer"
+          <img v-else-if="item.preview && (appStore.platform.web || item.previewManaged || item.preview.startsWith('blob:'))"
+            :src="item.preview" alt="" loading="lazy" :referrerpolicy="item.previewImageKit ? 'origin' : 'no-referrer'"
             @error="item.preview = ''" />
           <div v-else class="muted photo-placeholder">暂无预览</div>
           <div v-if="runningStates.has(item.state)" class="photo-stage">
@@ -360,22 +410,30 @@ defineExpose({ beginSave, finishSave, discard })
         </div>
       </li>
     </ol>
+    <Teleport to="body">
+      <CenteredDialog v-if="removalConfirmation" title="删除这张照片？" @close="removalConfirmation = null">
+        <p class="muted">记录保存后，该图片 7 天后从云端删除，期间可在设置的图片存储中撤销。</p>
+        <div class="centered-dialog-actions">
+          <button type="button" class="btn btn-quiet" @click="removalConfirmation = null">取消</button>
+          <button type="button" class="btn btn-primary" @click="confirmRemoval">删除照片</button>
+        </div>
+      </CenteredDialog>
+    </Teleport>
   </fieldset>
 </template>
 
 <style scoped>
 .photo-uploader { display: grid; gap: .65rem; min-width: 0; border: 1px solid var(--line); border-radius: .75rem; padding: .7rem; }
 .photo-uploader legend { padding: 0 .25rem; font-size: .86rem; font-weight: 650; }
-.photo-uploader-toolbar, .photo-link-form, .photo-item-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.photo-uploader-toolbar, .photo-item-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .photo-uploader-toolbar { justify-content: space-between; }
-.photo-uploader-toolbar .muted, .photo-transfer-count, .photo-link { font-size: .8rem; }
-.photo-link summary { color: var(--muted); cursor: pointer; }
-.photo-link-form { margin-top: .4rem; }
-.photo-link-form .field { flex: 1 1 9rem; min-width: 0; }
+.photo-uploader-toolbar .muted, .photo-transfer-count { font-size: .8rem; }
 .photo-list { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
 .photo-item { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; min-width: 0; gap: .55rem; padding: .4rem; border: 1px solid var(--line); border-radius: .65rem; }
 .photo-item.is-target { border-color: var(--accent); outline: 1px solid var(--accent); }
 .photo-preview { position: relative; overflow: hidden; aspect-ratio: 4 / 3; border-radius: .4rem; background: var(--surface-alt); }
+.photo-artwork { aspect-ratio: 3 / 4; max-width: 12rem; }
+.photo-artwork-tall { aspect-ratio: 2 / 3; }
 .photo-preview img, .photo-placeholder, .photo-skeleton { display: block; width: 100%; height: 100%; object-fit: cover; }
 .photo-placeholder { display: grid; place-items: center; padding: .3rem; font-size: .74rem; }
 .photo-skeleton { background: var(--line); animation: photo-pulse 1.1s ease-in-out infinite alternate; }

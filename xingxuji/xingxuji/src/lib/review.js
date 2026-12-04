@@ -129,6 +129,6 @@ export function localReviewPeriod(entries, diaryRows, wishes, start, annual) {
       least: rates.sort((a,b) => a.rate-b.rate || lex(a.title,b.title))[0]?.title ?? null },
     life, diary: { count: diary.length, words, average: diary.length ? Math.round(words / diary.length) : null,
       streak: streak(diary.map(r => r.entry_date)), moods: Object.fromEntries(moods) },
-    wish, tags: ranked(tags).slice(0,5).map(([name,count]) => ({ name,count })),
+    wish, tags: ranked(tags).slice(0, annual ? 10 : 5).map(([name,count]) => ({ name,count })),
   }
 }

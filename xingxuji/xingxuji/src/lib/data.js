@@ -3,24 +3,24 @@ import { PAGE_SIZE } from './paging.js'
 import { readArchive, writeArchive } from './archiveStorage.js'
 import { invalidatePages } from './pageCache.js'
 import { localArchiveReady } from '../repository/local/index.ts'
-import { sqliteBookStatistics, sqliteCalendarDay, sqliteCalendarStatistics, sqliteDashboardSummary, sqliteEntryPage, sqliteExerciseStatistics, sqliteFocusGroups,
-  sqliteFocusStatistics, sqliteHabitStats, sqliteRecordModuleOverview, sqliteSocialOverview, sqliteTaskMarks, sqliteTaskPage, sqliteTaskSummary } from '../repository/local/statistics.ts'
+import { sqliteBookStatistics, sqliteCalendarDay, sqliteCalendarStatistics, sqliteDashboardActivity, sqliteDashboardSummary, sqliteEntryPage, sqliteExerciseStatistics, sqliteFocusGroups,
+  sqliteFocusStatistics, sqliteHabitStats, sqliteRecordModuleOverview, sqliteSocialOverview, sqliteSocialTypeCounts, sqliteTaskMarks, sqliteTaskPage, sqliteTaskSummary } from '../repository/local/statistics.ts'
 import { sqliteReview } from '../repository/local/reviewStatistics.ts'
 import { supabase } from './supabase.js'
 import { createBackup, mergeBackup, parseBackup } from './backup.js'
 import { localDate, minutesToSeconds, parseDate, recentRecordRange, shiftDays } from './dates.js'
 import {
-  demoDashboardStats, demoFocusStats, demoExerciseStats, demoHabitStats, demoCalendarRows, demoCalendarStats,
+  demoDashboardActivity, demoDashboardStats, demoFocusStats, demoExerciseStats, demoHabitStats, demoCalendarRows, demoCalendarStats,
 } from './demo-statistics.js'
 import { demoFocusHistory } from './focusHistory.js'
 import { classifyDemoHabitCheckin, normalizeHabitWindow } from './habits.js'
 import { normalizePhotoImages, photoBuckets, photoHttpUrl, photoLimits, photoPathMatches, recordPhotoImages } from './photoRecords.js'
-import { discardRecordPhotos, flushPhotoCleanup, readLocalPhoto } from './photos.js'
+import { discardRecordPhotos, flushPhotoCleanup, localRecordPhotoAvailable } from './photos.js'
 import { exportLocalPhotoFiles, restoreLocalPhotoFiles } from './localPhotoBackup.js'
 import { localTaskMarks, localTaskPage, normalizeTask, priorities, refreshLinkedStudy } from './taskRecords.js'
 import { importantDayFields, importantDayTypes, sortImportantDays } from './importantDays.js'
 import { dateFields, nextOccurrence } from '../utils/chinadate.js'
-import { cleanSocialRecord, demoSocialOverview } from './socialRecords.js'
+import { cleanSocialRecord, demoSocialOverview, socialTypes } from './socialRecords.js'
 import { recordStatus } from './wanxiang.js'
 import { diaryStorageKey, localDiaryActivity } from './diaryData.js'
 import { wishlistStorageKey } from './wishlistData.js'
@@ -33,7 +33,7 @@ const entryFields = [
   'mode', 'planned_sec', 'is_completed', 'end_reason', 'is_archived', 'created_record_date',
   'status', 'notes', 'tags', 'parent_id', 'archived_at', 'created_at', 'updated_at', 'payload',
   'check_window_start', 'check_window_end', 'check_time', 'is_on_time',
-  'images', 'poster_url', 'task_id',
+  'images', 'cover_url', 'poster_url', 'task_id',
 ]
 const userFields = [
   'id', 'kind', 'title', 'record_date', 'end_date', 'duration_sec', 'mode', 'planned_sec',
@@ -175,12 +175,12 @@ export function subscribeEntries(callback, { visibility = true, poll = true } = 
   const refreshOnStorage = event => {
     if (event.key === storageKey || event.key === diaryStorageKey) callback()
   }
-  const interval = supabase && poll ? window.setInterval(refreshOnVisible, 30_000) : null
+  if (supabase && poll) window.addEventListener('online', refreshOnVisible)
   window.addEventListener(events, callback)
   window.addEventListener('storage', refreshOnStorage)
   if (visibility) document.addEventListener('visibilitychange', refreshOnVisible)
   return () => {
-    if (interval !== null) window.clearInterval(interval)
+    if (supabase && poll) window.removeEventListener('online', refreshOnVisible)
     window.removeEventListener(events, callback)
     window.removeEventListener('storage', refreshOnStorage)
     if (visibility) document.removeEventListener('visibilitychange', refreshOnVisible)
@@ -310,6 +310,29 @@ export async function socialOverview({ date = localDate(), type = '', person = '
   }))
 }
 
+export async function socialTypeCounts({ person = '', archived = false, dateFrom, dateTo } = {}) {
+  if (localArchiveReady()) return Object.fromEntries(
+    (await sqliteSocialTypeCounts({ person,archived,dateFrom,dateTo })).map(row => [row.type, row.count]))
+  const types = Object.keys(socialTypes)
+  if (!supabase) {
+    const counts = Object.fromEntries(types.map(type => [type, 0]))
+    for (const row of demoRows()) {
+      if (row.kind === 'social' && Boolean(row.is_archived) === archived && (!person || row.people.includes(person))
+        && (!dateFrom || row.record_date >= dateFrom) && (!dateTo || row.record_date <= dateTo)) counts[row.type]++
+    }
+    return counts
+  }
+  return Object.fromEntries(await Promise.all(types.map(async type => {
+    let query = supabase.from('social_record').select('id', { count:'exact', head:true }).eq('is_archived', archived).eq('type', type)
+    if (person) query = query.contains('people', [person])
+    if (dateFrom) query = query.gte('record_date', dateFrom)
+    if (dateTo) query = query.lte('record_date', dateTo)
+    const result = await query
+    checkedResponse(result)
+    return [type, result.count ?? 0]
+  })))
+}
+
 export async function readSocialRecord(id) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return null
   if (!supabase) return demoRows().find(row => row.kind === 'social' && row.id === id) ?? null
@@ -332,6 +355,7 @@ export async function socialPeople(search = '') {
 export async function saveSocialRecord(input, create = false) {
   const { id } = input
   const clean = cleanSocialRecord(input)
+  if (typeof input.is_archived === 'boolean') clean.is_archived = input.is_archived
   if (supabase) {
     const table = supabase.from('social_record')
     let request = create ? table.insert({ id, ...clean }) : table.update(clean).eq('id', id)
@@ -343,7 +367,7 @@ export async function saveSocialRecord(input, create = false) {
   }
 
   for (const { path } of clean.images) {
-    if (path && (!photoPathMatches(path, 'demo', id) || !await readLocalPhoto('social', path))) {
+    if (path && (!photoPathMatches(path, 'demo', id) || !await localRecordPhotoAvailable('social', path))) {
       throw new Error('照片尚未保存，请重新上传该照片。')
     }
   }
@@ -482,6 +506,7 @@ function cleanEntry(entry) {
   }
   if (Object.hasOwn(photoBuckets, entry.kind) && Array.isArray(entry.images)) clean.images = normalizePhotoImages(entry.images)
   if (entry.kind === 'movie' && 'poster_url' in entry) clean.poster_url = photoHttpUrl(entry.poster_url) || null
+  if (entry.kind === 'book' && 'cover_url' in entry) clean.cover_url = photoHttpUrl(entry.cover_url) || null
   if (entry.kind === 'focus' && 'task_id' in entry) clean.task_id = entry.task_id
   if (entry.kind === 'countdown') {
     if ('type' in entry) {
@@ -527,7 +552,7 @@ export async function saveEntry(entry, { create = false, checkAt = null } = {}) 
   const checkinNote = entry.kind === 'checkin' && Boolean(entry.id)
   if (!supabase) {
     for (const { path } of clean.images ?? []) {
-      if (path && (!photoPathMatches(path, 'demo', clean.id) || !await readLocalPhoto(clean.kind, path))) {
+      if (path && (!photoPathMatches(path, 'demo', clean.id) || !await localRecordPhotoAvailable(clean.kind, path))) {
         throw new Error('照片尚未保存，请重新上传该照片。')
       }
     }
@@ -711,6 +736,18 @@ export async function dashboardSummary(page = 1) {
   if (supabase) return checkedResponse(await supabase.rpc('dashboard_stats_v3', { p_page: page }))
   if (localArchiveReady()) return sqliteDashboardSummary(page)
   return demoDashboardStats(demoRows(), page, RECORD_PAGE_SIZE, localDiaryActivity(localDate()))
+}
+
+export async function dashboardActivity(page) {
+  const number = Math.max(1, Math.trunc(Number(page)) || 1)
+  if (supabase) return checkedResponse(await supabase.rpc('dashboard_activity_page', { p_page: number }))
+  if (localArchiveReady()) return sqliteDashboardActivity(number)
+  return demoDashboardActivity(demoRows(), localDiaryActivity(localDate())).slice((number - 1) * RECORD_PAGE_SIZE, number * RECORD_PAGE_SIZE)
+}
+
+export async function readDashboardTask(id) {
+  if (supabase) return checkedResponse(await supabase.from('tasks').select(recordColumns.tasks).eq('id', id).maybeSingle())
+  return readEntry(id, 'task')
 }
 
 export async function bookStatistics() {

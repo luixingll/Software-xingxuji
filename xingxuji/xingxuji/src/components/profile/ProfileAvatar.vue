@@ -1,14 +1,13 @@
 <script setup>
-import { appStore } from '../../stores/appStore.js'
 import { computed, ref, watch } from 'vue'
 import { avatarHue } from '../../lib/profile.js'
 import { photoHttpUrl } from '../../lib/photoRecords.js'
 
 const props = defineProps({ name: { type: String, required: true }, accountId: { type: String, default: '' },
-  url: { type: String, default: '' } })
+  url: { type: String, default: '' }, cloud: Boolean })
 const failed = ref(false)
-const source = computed(() => /^data:image\/(?:webp|jpeg);base64,/.test(props.url) || props.url.startsWith('blob:')
-  ? props.url : appStore.platform.web ? photoHttpUrl(props.url) : '')
+const source = computed(() => props.url.startsWith('blob:')
+  ? props.url : props.cloud ? photoHttpUrl(props.url) : '')
 const initial = computed(() => Array.from(props.name.trim())[0]?.toUpperCase() ?? '星')
 watch(source, () => { failed.value = false })
 </script>

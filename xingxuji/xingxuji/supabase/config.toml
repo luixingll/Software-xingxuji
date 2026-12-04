@@ -31,3 +31,6 @@ verify_jwt = false
 [functions.admin-cleanup]
 verify_jwt = false
 
+[functions.imagekit-photos]
+verify_jwt = false
+

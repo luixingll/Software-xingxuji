@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
-use std::{io::Write, path::PathBuf, time::Duration};
-use tauri::{AppHandle, Manager};
+use std::{io::Write, path::PathBuf, sync::Mutex, time::{Duration, SystemTime, UNIX_EPOCH}};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_sql::{Migration, MigrationKind};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 mod smart_entry;
 
@@ -127,10 +127,30 @@ fn photo_path(path: &str) -> bool {
         .is_some_and(|uuid| uuid.len() == 36 && uuid.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
 }
 
+fn snapshot_database_path(path: &str) -> bool {
+    path.strip_prefix(".archive-tmp/").and_then(|value| value.strip_suffix(".db"))
+        .is_some_and(|uuid| uuid.len() == 36 && uuid.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
+}
+
+#[tauri::command]
+async fn archive_sha256(app: AppHandle, path: String) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    if !snapshot_database_path(&path) { return Err("Invalid snapshot database path".into()); }
+    let path = app.path().app_data_dir().map_err(name_error)?.join(path);
+    let mut file = tokio::fs::File::open(path).await.map_err(name_error)?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        let count = file.read(&mut buffer).await.map_err(name_error)?;
+        if count == 0 { break; }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 #[tauri::command]
 async fn archive_stream_zip(app: AppHandle, database: String, photos: Vec<String>, target: String, meta: String) -> Result<(), String> {
-    let valid_db = database.strip_prefix(".archive-tmp/").and_then(|value| value.strip_suffix(".db"))
-        .is_some_and(|uuid| uuid.len() == 36 && uuid.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'));
+    let valid_db = snapshot_database_path(&database);
     let valid_zip = target.strip_prefix("backups/").and_then(|value| value.strip_suffix(".part"))
         .is_some_and(|name| snapshot_name(name.strip_prefix("pre_restore_").unwrap_or(name)));
     if !valid_db || !valid_zip || meta.len() > 262144 || photos.iter().any(|photo| !photo_path(photo)) {
@@ -203,22 +223,44 @@ fn present_archive_reminder(app: tauri::AppHandle, title: String, body: String) 
     app.notification().builder().title(title).body(body).show().map_err(name_error)
 }
 
+#[derive(Default)]
+struct StudyDeadline(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
+
+#[tauri::command]
+fn study_deadline(app: AppHandle, state: tauri::State<'_, StudyDeadline>, deadline: Option<u64>) -> Result<(), String> {
+    let mut task = state.0.lock().map_err(name_error)?;
+    if let Some(prior) = task.take() { prior.abort(); }
+    let Some(deadline) = deadline else { return Ok(()); };
+    *task = Some(tauri::async_runtime::spawn(async move {
+        loop {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            let remaining = deadline.saturating_sub(now);
+            if remaining == 0 { break; }
+            tokio::time::sleep(Duration::from_millis(remaining.min(60_000))).await;
+        }
+        let _ = app.emit("study-deadline", deadline);
+    }));
+    Ok(())
+}
+
 fn main() {
     let migration = Migration { version: 1, description: "archive_schema",
         sql: include_str!("../../src/repository/local/migrations/001_archive.sql"), kind: MigrationKind::Up };
     tauri::Builder::default()
+        .manage(StudyDeadline::default())
         .manage(smart_entry::Inference::default())
         .manage(smart_entry::Voice::default())
         .manage(smart_entry::ModelDownload::default())
         .plugin(tauri_plugin_sql::Builder::default().add_migrations("sqlite:xingxuji.db", vec![migration]).build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![archive_write_batch, archive_vacuum, archive_stream_zip, archive_dav_secret,
-            archive_dav_request, present_archive_reminder, smart_entry::smart_entry_capacity, smart_entry::smart_entry_parse,
+        .invoke_handler(tauri::generate_handler![archive_write_batch, archive_vacuum, archive_stream_zip, archive_sha256, archive_dav_secret,
+            archive_dav_request, present_archive_reminder, study_deadline, smart_entry::smart_entry_capacity, smart_entry::smart_entry_parse,
             smart_entry::smart_entry_model_download, smart_entry::smart_entry_model_pause, smart_entry::smart_entry_model_hash,
             smart_entry::smart_entry_cancel, smart_entry::smart_entry_voice_available, smart_entry::smart_entry_voice_start,
             smart_entry::smart_entry_voice_stop])

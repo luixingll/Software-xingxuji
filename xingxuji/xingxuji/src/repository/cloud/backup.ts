@@ -1,6 +1,4 @@
 import { BlobReader, BlobWriter, TextReader, TextWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
 import { recordColumns } from './columns.js'
 import { supabase, user } from '../../lib/supabase.js'
 import { exportBackup } from '../../lib/data.js'
@@ -8,9 +6,10 @@ import { parseBackup } from '../../lib/backup.js'
 import { entryTables, modules } from '../types'
 import { schemaVersion } from '../local/db'
 import { photoBuckets, photoPathMatches, recordPhotoImages } from '../../lib/photoRecords.js'
-import { downloadThumbnail, thumbnailBytes } from '../../lib/photoThumbnails.js'
+import { imageKitPhotoId } from '../../lib/imageKitIdentity.js'
 import { invalidatePages } from '../../lib/pageCache.js'
 import { invalidateReviews } from '../../lib/reviewCache.js'
+import { hashSnapshotBytes } from '../local/snapshotCompute'
 
 function bundledPhotos(records, entries) {
   const sources = [
@@ -20,7 +19,7 @@ function bundledPhotos(records, entries) {
     ...entries.wishlist.map(row=>['wish-cover',row,[{path:row.cover_path}]]),
     ...entries.contacts.map(row=>['contact',row,row.images]),
   ]
-  return sources.flatMap(([kind,row,photos]) => (photos ?? []).filter(photo => photoPathMatches(photo.path,user.value?.id,row.id))
+  return sources.flatMap(([kind,row,photos]) => (photos ?? []).filter(photo => !imageKitPhotoId(photo.path) && photoPathMatches(photo.path,user.value?.id,row.id))
     .map(photo=>({ kind, ref_id:row.id, path:photo.path, year:String(row.record_date ?? row.entry_date ?? row.created_at).slice(0,4) })))
 }
 
@@ -34,7 +33,8 @@ async function readTable(table) {
   }
 }
 
-export async function exportWebArchive() {
+export async function exportWebArchive(onProgress = (_: string) => {}) {
+  onProgress('正在读取云端记录…')
   const source = await exportBackup()
   const tables = ['diary_entry','wishlist','wishlist_logs','contacts']
   const [profile, ...extras] = await Promise.all(['profiles', ...tables].map(readTable))
@@ -47,30 +47,26 @@ export async function exportWebArchive() {
   for (const item of normalized) counts[entryTables[item.kind]]++
   for (const table of tables) counts[table] = entries[table].length
   const writer = new BlobWriter('application/zip')
-  const zip = new ZipWriter(writer, { useWebWorkers: false })
+  const zip = new ZipWriter(writer)
   const photos = []
   const written = new Set()
   for (const item of bundledPhotos(normalized,entries)) {
     const uuid = item.path.split('/').at(-1).slice(0,-5)
     if (written.has(uuid)) continue
-    const result = await downloadThumbnail(supabase,user.value.id,item.path)
-    if (result.error) throw new Error('有照片无法导出，请检查网络后重试。')
-    await thumbnailBytes(result.data)
     const root = `photos/${/^\d{4}$/.test(item.year)?item.year:new Date().getFullYear()}/${uuid}`
     const thumbnail = root+'_thumb.webp'
-    await zip.add(thumbnail,new BlobReader(result.data),{level:0})
     photos.push({kind:item.kind,ref_id:item.ref_id,uuid,original:null,thumbnail})
     written.add(uuid)
   }
   const text = JSON.stringify({...entries,photo_manifest:photos})
   const bytes = new TextEncoder().encode(text)
-  await zip.add('records.json', new TextReader(text))
+  await zip.add('records.json', new TextReader(text),{ onprogress: written => onProgress(`正在打包快照 ${Math.floor(100 * written / bytes.length)}%…`) })
   await zip.add('schema_version', new TextReader(String(schemaVersion)))
-  await zip.add('README.txt', new TextReader('星序集网页数据迁移包。包含记录及托管照片缩略图，可导入本地档案。'))
+  await zip.add('README.txt', new TextReader('星序集网页数据迁移包。包含记录及照片引用，可导入本地档案。'))
   await zip.add('meta.json', new TextReader(JSON.stringify({
     schema_version: schemaVersion, app_version: import.meta.env.VITE_APP_VERSION || '1.0.0',
-    created_at: new Date().toISOString(), device: 'web', counts, photo_files: photos.length, db_bytes: bytes.length,
-    checksum: bytesToHex(sha256(bytes)),
+    created_at: new Date().toISOString(), device: 'web', counts, photo_files: 0, photo_mode:'references',db_bytes: bytes.length,
+    checksum: await hashSnapshotBytes(bytes),
   })))
   await zip.close()
   return writer.getData()
@@ -83,7 +79,7 @@ export async function listWebBackups() {
 }
 
 export async function prepareWebZip(file) {
-  const zip = new ZipReader(new BlobReader(file), { useWebWorkers:false })
+  const zip = new ZipReader(new BlobReader(file))
   try {
     const entries = await zip.getEntries()
     const requireEntry = (name,limit) => {
@@ -92,15 +88,15 @@ export async function prepareWebZip(file) {
       return matches[0]
     }
     requireEntry('README.txt',128*1024)
-    const version = await requireEntry('schema_version',32).getData(new TextWriter(),{checkSignature:true,useWebWorkers:false})
+    const version = await requireEntry('schema_version',32).getData(new TextWriter(),{checkSignature:true})
     if (version.trim() !== String(schemaVersion)) throw new Error('版本不同，需先升级。')
-    const text = await requireEntry('records.json',32*1024*1024).getData(new TextWriter(),{checkSignature:true,useWebWorkers:false})
+    const text = await requireEntry('records.json',32*1024*1024).getData(new TextWriter(),{checkSignature:true})
     if (new TextEncoder().encode(text).length > 32*1024*1024) throw new Error('备份数据超过 32 MB。')
     const manifest = entries.find(entry=>entry.filename==='meta.json')
     if (manifest) {
-      const meta = JSON.parse(await requireEntry('meta.json',256*1024).getData(new TextWriter(),{checkSignature:true,useWebWorkers:false}))
+      const meta = JSON.parse(await requireEntry('meta.json',256*1024).getData(new TextWriter(),{checkSignature:true}))
       if (meta.schema_version !== schemaVersion) throw new Error('版本不同，需先升级。')
-      if (meta.checksum !== bytesToHex(sha256(new TextEncoder().encode(text)))) throw new Error('备份校验失败。')
+      if (meta.checksum !== await hashSnapshotBytes(new TextEncoder().encode(text))) throw new Error('备份校验失败。')
     }
     const data = JSON.parse(text)
     const owner = user.value?.id

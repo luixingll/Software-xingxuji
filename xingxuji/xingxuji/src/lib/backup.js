@@ -183,6 +183,10 @@ function normalize(row, version, groupKind) {
       delete clean.payload.poster_url
       delete clean.payload.poster
     }
+    if (kind === 'book' && ('cover_url' in row || 'cover_url' in clean.payload)) {
+      clean.cover_url = photoHttpUrl(row.cover_url ?? clean.payload.cover_url) || null
+      delete clean.payload.cover_url
+    }
   }
   clean.created_record_date = localDate(new Date(clean.created_at))
   return clean
@@ -208,6 +212,7 @@ export function createBackup(rows) {
       .filter(field => row[field] !== undefined).map(field => [field, row[field]]))
     if (Object.hasOwn(photoBuckets, row.kind)) entry.images = recordPhotoImages(row)
     if (row.kind === 'movie') entry.poster_url = photoHttpUrl(row.poster_url ?? row.payload?.poster_url ?? row.payload?.poster) || null
+    if (row.kind === 'book') entry.cover_url = photoHttpUrl(row.cover_url ?? row.payload?.cover_url) || null
     if (row.kind === 'countdown') {
       entry.type = row.type ?? 'other'
       entry.repeat_type = row.mode === 'countup' ? 'none' : row.repeat_type ?? 'none'
@@ -326,6 +331,7 @@ export function mergeBackup(current, incoming) {
         if (row.kind === 'focus' && previous.task_id) row.task_id = previous.task_id
         if (Object.hasOwn(photoBuckets, row.kind) && !Object.hasOwn(row, 'images')) row.images = recordPhotoImages(previous)
         if (row.kind === 'movie' && !Object.hasOwn(row, 'poster_url')) row.poster_url = previous.poster_url
+        if (row.kind === 'book' && !Object.hasOwn(row, 'cover_url')) row.cover_url = previous.cover_url
         if (row.kind === 'countdown') {
           row.type ??= previous.type ?? 'other'
           row.repeat_type ??= previous.repeat_type ?? 'none'

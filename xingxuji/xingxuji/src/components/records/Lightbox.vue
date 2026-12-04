@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, X, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { useOriginalPhoto } from './useOriginalPhoto.js'
 
 const props = defineProps({
   images: { type: Array, required: true },
@@ -12,23 +13,12 @@ const viewport = ref(null)
 const zoom = ref(1)
 const failed = ref(false)
 const current = computed(() => props.images[props.index])
-const original = ref('')
-const source = computed(() => original.value || current.value?.url || '')
-
-watch(current, async (photo, _, onCleanup) => {
-  let alive = true
-  let loaded = ''
-  original.value = ''
-  const release = () => { if (loaded.startsWith('blob:')) URL.revokeObjectURL(loaded) }
-  onCleanup(() => { alive = false; release() })
-  if (!photo?.loadOriginal) return
-  loaded = await photo.loadOriginal().catch(() => '')
-  if (alive) original.value = loaded
-  else release()
-}, { immediate: true })
+const image = ref(null)
+const { source,status,message,retry,confirm } = useOriginalPhoto(()=>current.value)
 
 onMounted(() => dialog.value?.showModal())
 onBeforeUnmount(() => {
+  image.value?.removeAttribute('src')
   if (dialog.value?.open) dialog.value.close()
 })
 
@@ -73,7 +63,8 @@ function wheelZoom(event) {
 }
 
 function failImage() {
-  failed.value = true
+  if (current.value?.loadOriginal) status.value = 'error'
+  else failed.value = true
   if (current.value) emit('image-error', current.value)
 }
 </script>
@@ -91,20 +82,24 @@ function failImage() {
         </header>
 
         <div ref="viewport" class="lightbox-viewport" @wheel.prevent="wheelZoom">
-          <div v-if="source && !failed" class="lightbox-canvas" :style="{ '--photo-zoom': zoom }">
-            <img :key="source" :src="source" :alt="current.caption || `照片 ${index + 1}`"
-              referrerpolicy="no-referrer" loading="lazy" draggable="false" @error="failImage" />
+          <div v-if="source && !failed && !status" class="lightbox-canvas" :style="{ '--photo-zoom': zoom }">
+            <img :key="source" ref="image" :src="source" :alt="current.caption || `照片 ${index + 1}`"
+              :referrerpolicy="current.imageKit ? 'origin' : 'no-referrer'" decoding="async" draggable="false" @error="failImage" />
           </div>
-          <p v-else class="lightbox-missing"><ImageOff aria-hidden="true" /> 照片暂时无法显示</p>
+          <p v-else class="lightbox-missing"><ImageOff aria-hidden="true" /> {{ message || '照片暂时无法显示' }}</p>
         </div>
 
         <footer class="lightbox-footer">
           <p v-if="current?.caption" class="lightbox-caption">{{ current.caption }}</p>
+          <div v-if="status==='manual'||status==='offline'||status==='error'" class="grid gap-2">
+            <button v-if="status==='manual'" type="button" class="lightbox-button justify-self-start" @click="confirm">查看原图</button>
+            <button v-else type="button" class="lightbox-button justify-self-start" @click="retry">重试</button>
+          </div>
           <div class="lightbox-actions">
             <button type="button" class="lightbox-button" aria-label="上一张" :disabled="images.length < 2" @click="move(-1)">
               <ChevronLeft :size="20" aria-hidden="true" />
             </button>
-            <div v-if="source && !failed" class="lightbox-zoom" role="group" aria-label="图片缩放">
+            <div v-if="source && !failed && !status" class="lightbox-zoom" role="group" aria-label="图片缩放">
               <button type="button" class="lightbox-button" aria-label="缩小照片" :disabled="zoom <= 1" @click="changeZoom(zoom / 1.25)">
                 <ZoomOut :size="17" aria-hidden="true" />
               </button>

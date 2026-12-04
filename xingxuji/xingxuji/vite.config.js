@@ -2,9 +2,11 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [vue(), tailwindcss()],
+  esbuild: command === 'build' ? { drop: ['debugger'], pure: ['console.debug','console.log','console.info'] } : undefined,
   build: {
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -15,4 +17,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

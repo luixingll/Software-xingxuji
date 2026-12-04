@@ -1,6 +1,8 @@
-export const photoBuckets = Object.freeze({ book:'record-thumbnails', contact:'record-thumbnails', essay:'record-thumbnails', movie: 'movie-images', trip: 'travel-images', social: 'social-images',
+import { imageKitMetadata } from './imageKitIdentity.js'
+
+export const photoBuckets = Object.freeze({ book:'record-thumbnails', exercise:'record-thumbnails', contact:'record-thumbnails', essay:'record-thumbnails', movie: 'movie-images', trip: 'travel-images', social: 'social-images',
   'wish-log': 'wishlist-images', 'wish-cover': 'wishlist-covers', diary: 'diary-images' })
-export const photoLimits = Object.freeze({ book:1, movie: 10, trip: 12, social: 9, essay:9 })
+export const photoLimits = Object.freeze({ book:10, exercise:6, movie:10, trip:12, social:9, essay:9 })
 export const photoMaxBytes = 500_000
 
 const uuidPart = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
@@ -34,7 +36,7 @@ export function normalizePhotoImages(images) {
     if (seen.has(key)) continue
     seen.add(key)
     const caption = typeof entry?.caption === 'string' ? Array.from(entry.caption.trim()).slice(0, 240).join('') : ''
-    photos.push({ url, path, caption })
+    photos.push({ url, path, caption, ...imageKitMetadata({ ...entry, path }) })
   }
   return photos
 }
@@ -42,5 +44,6 @@ export function normalizePhotoImages(images) {
 export function recordPhotoImages(entry) {
   if (!entry || !Object.hasOwn(photoBuckets, entry.kind)) return []
   const photos = normalizePhotoImages(Array.isArray(entry.images) ? entry.images : entry.payload?.images)
-  return entry.kind === 'book' ? photos.filter(photo=>photo.path) : photos
+  return photos
 }
+

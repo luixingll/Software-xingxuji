@@ -178,6 +178,7 @@ async function mobileFiles(): Promise<FileStore> {
 export async function mobileFileTarget(path: string) {
   filePath(path)
   const { Directory } = await import('@capacitor/filesystem')
+  if (path.startsWith('imagekit-cache/')) return { directory:Directory.Cache,path }
   return appStore.platform.mobileOS === 'android'
     ? { directory: Directory.External, path: 'Documents/' + path }
     : { directory: Directory.Documents, path }

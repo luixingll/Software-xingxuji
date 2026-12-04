@@ -1,5 +1,27 @@
 export const AVATAR_EDGE = 400
 export const AVATAR_MAX_BYTES = 100_000
+const localPathPattern = /^local:\/\/avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.webp$/i
+
+export async function saveLocalAvatar(profile, id, blob) {
+  const path = `local://avatars/${profile}/${id}.webp`
+  if (!localPathPattern.test(path)) throw new Error('头像档案路径无效。')
+  const { archiveFiles } = await import('../repository/local/platformFiles.ts')
+  await (await archiveFiles()).write(path.slice(8),blob)
+  return path
+}
+
+export async function readLocalAvatar(path, profile) {
+  if (!localPathPattern.test(path ?? '') || !path.startsWith(`local://avatars/${profile}/`)) return null
+  const { archiveFiles } = await import('../repository/local/platformFiles.ts')
+  const blob = await (await archiveFiles()).read(path.slice(8))
+  return blob?.size && blob.size <= AVATAR_MAX_BYTES ? blob.slice(0,blob.size,'image/webp') : null
+}
+
+export function oldAvatarBlob(value) {
+  if (!/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(value ?? '') || value.length > 140_000) return null
+  const blob = new Blob([Uint8Array.from(atob(value.split(',')[1]),value => value.charCodeAt(0))],{type:'image/webp'})
+  return blob.size <= AVATAR_MAX_BYTES ? blob : null
+}
 const qualities = [.9,.76,.63,.49,.35,.22,.12,.06]
 
 export function squareCrop(width, height) {

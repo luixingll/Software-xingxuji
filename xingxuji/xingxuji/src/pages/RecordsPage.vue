@@ -15,7 +15,7 @@ import { recordKinds } from '../components/records/recordKinds.js'
         :key="kind"
         :to="`/wanxiang/${kind}`"
         class="record-entrance panel"
-        :class="`entrance-${kind}`"
+        :class="[`entrance-${kind}`, 'record-theme', `record-theme-${kind}`]"
       >
         <div class="entrance-top">
           <span class="entrance-icon"><component :is="item.icon" :size="25" aria-hidden="true" /></span>
@@ -31,7 +31,6 @@ import { recordKinds } from '../components/records/recordKinds.js'
 
 <style scoped>
 .record-entrance {
-  --record-tone: #586584;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -42,11 +41,6 @@ import { recordKinds } from '../components/records/recordKinds.js'
   background: linear-gradient(138deg, color-mix(in srgb, var(--record-tone) 9%, var(--surface)), var(--surface) 72%);
   transition: border-color 150ms ease, background-color 150ms ease;
 }
-.entrance-exercise { --record-tone: #67826e; }
-.entrance-movie { --record-tone: #8c6b82; }
-.entrance-trip { --record-tone: #9a7851; }
-.entrance-social { --record-tone: #9a7167; }
-.entrance-essay { --record-tone: #77728f; }
 .record-entrance:focus-visible,
 .record-entrance:hover {
   border-color: color-mix(in srgb, var(--record-tone) 70%, var(--line));
@@ -63,7 +57,7 @@ import { recordKinds } from '../components/records/recordKinds.js'
   height: 3rem;
   place-items: center;
   border-radius: 0.9rem;
-  color: color-mix(in srgb, var(--record-tone) 69%, var(--text));
+  color: var(--record-icon-color);
   background: color-mix(in srgb, var(--record-tone) 18%, var(--surface));
 }
 .entrance-arrow { color: var(--muted); }

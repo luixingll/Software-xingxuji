@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { computed, shallowRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import { appStore } from '../stores/appStore.js'
-import { activeArchiveId } from '../repository/local/index.ts'
+import { activeArchiveId } from '../repository/local/activeArchive.ts'
 import { pinia, useAuthStore } from '../stores/accountStores.js'
 import { publishTabEvent, startTabEvents } from './tabEvents.js'
 
@@ -121,8 +121,10 @@ export function suspendArchiveCloud() {
 
 export async function archiveCloudSession() {
   if (!demoMode || !cloudAuthAvailable || !activeArchiveId.value) throw new Error('云同步账号暂不可用。')
+  const profile = activeArchiveId.value
   const client = archiveClient()
   const { data, error } = await client.auth.getSession()
+  if (profile !== activeArchiveId.value || client !== localCloudClient) throw new Error('当前档案已切换。')
   if (error || !data.session) throw new Error('请重新登录云同步账号。')
   session.value = data.session
   return { client, user: data.session.user }
@@ -193,7 +195,9 @@ export async function authenticate({ email, password, remember = true, register 
 }
 
 export async function signOut() {
-  const client = demoMode ? localCloudClient ?? (cloudBound.value ? connect() : null) : supabase
+  const { clearDashboardSnapshot } = await import('./dashboardCache.js')
+  clearDashboardSnapshot()
+  const client = demoMode ? localCloudClient ?? (cloudBound.value && activeArchiveId.value ? archiveClient() : null) : supabase
   const owner = session.value?.user?.id
   signingOut = true
   try {
@@ -209,6 +213,11 @@ export async function signOut() {
   preview.value = false
   session.value = null
   authExpired.value = false
+  if (demoMode) {
+    suspendArchiveCloud()
+    window.dispatchEvent(new Event('xingxuji:notification-binding'))
+    window.dispatchEvent(new Event('xingxuji:imagekit-change'))
+  }
 }
 
 export function createRecoveryClient() {

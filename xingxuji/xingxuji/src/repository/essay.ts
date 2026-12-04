@@ -6,7 +6,7 @@ import { uuidPattern, type StoredRow } from './types'
 import { cleanEssay } from '../lib/essay.js'
 import { RECORD_PAGE_SIZE } from '../lib/data.js'
 import { supabase } from '../lib/supabase.js'
-import { discardRecordPhotos, flushPhotoCleanup, readLocalPhoto } from '../lib/photos.js'
+import { discardRecordPhotos, flushPhotoCleanup, localRecordPhotoAvailable } from '../lib/photos.js'
 import { photoPathMatches } from '../lib/photoRecords.js'
 
 const columns='id,uuid,title,content,tags,images,calendar_date,record_date,is_archived,deleted_at,created_at,updated_at'
@@ -70,7 +70,7 @@ export async function saveEssay(input,{create=false}={}) {
   }
   return runLocalWrite(async()=>{
     assertArchive(profile)
-    for(const {path} of data.images) if(!photoPathMatches(path,'demo',id)||!await readLocalPhoto('essay',path)) throw new Error('照片尚未保存，请重新上传。')
+    for(const {path} of data.images) if(!photoPathMatches(path,'demo',id)||!await localRecordPhotoAvailable('essay',path)) throw new Error('照片尚未保存，请重新上传。')
     const db=await openArchiveDb()
     const {saved,removed}=await db.transaction(async tx=>{
       const [old]=await tx.select<StoredRow>('SELECT * FROM essay_record WHERE uuid=? AND profile_id=?',[id,profile])
