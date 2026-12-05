@@ -1,11 +1,12 @@
 <script setup>
-import { onBeforeUnmount, onDeactivated, ref, useId } from 'vue'
+import { onDeactivated, ref, useId } from 'vue'
 import { isNativeApp } from '../../utils/platform.ts'
 import { backgroundTimerSupported, clearOngoingTimer, requestTimerNotificationPermission } from '../../utils/nativeNotifications.js'
-import { Vibrate, Volume2, X } from 'lucide-vue-next'
+import { Bell, Vibrate, Volume2 } from 'lucide-vue-next'
+import EditSheet from '../EditSheet.vue'
 
 const props = defineProps({ feedback: { type: Object, required: true } })
-const drawer = ref()
+const opened = ref(false)
 const previewMessage = ref('')
 const vibrationMessage = ref('')
 const notificationMessage = ref('')
@@ -13,7 +14,6 @@ const checkingNotification = ref(false)
 const native = isNativeApp()
 const canContinue = backgroundTimerSupported()
 const id = useId()
-const titleId = `reminder-title-${id}`
 const volumeId = `reminder-volume-${id}`
 const vibrationNoteId = `reminder-vibration-note-${id}`
 const soundSwitches = [
@@ -21,17 +21,17 @@ const soundSwitches = [
   { key: 'restSound', label: '休息结束提示音' },
 ]
 const levels = [
+  { label: '静音', volume: 0 },
   { label: '轻', volume: 25 },
   { label: '中', volume: 50 },
   { label: '大', volume: 75 },
-  { label: '超大', volume: 100 },
 ]
 
 function open() {
   previewMessage.value = ''
   vibrationMessage.value = ''
   notificationMessage.value = ''
-  if (drawer.value && !drawer.value.open) drawer.value.showModal()
+  opened.value = true
 }
 
 function previewVibration() {
@@ -61,7 +61,7 @@ async function toggleNotification(event) {
 }
 
 function close() {
-  if (drawer.value?.open) drawer.value.close()
+  opened.value = false
 }
 
 async function preview() {
@@ -72,31 +72,23 @@ async function preview() {
   }
   try {
     await props.feedback.unlockAudio()
-    if (drawer.value?.open && props.feedback.playTone() === false) {
+    if (opened.value && props.feedback.playTone() === false) {
       previewMessage.value = '当前浏览器无法播放提示音。'
     }
   } catch {
-    if (drawer.value?.open) previewMessage.value = '当前浏览器无法播放提示音。'
+    if (opened.value) previewMessage.value = '当前浏览器无法播放提示音。'
   }
 }
 
 onDeactivated(close)
-onBeforeUnmount(close)
 defineExpose({ open, close })
 </script>
 
 <template>
   <Teleport to="body">
-    <dialog ref="drawer" class="reminder-drawer" :aria-labelledby="titleId">
-      <header class="drawer-header">
-        <h2 :id="titleId">提醒设置</h2>
-        <button type="button" class="icon-btn" aria-label="关闭提醒设置" autofocus @click="close">
-          <X :size="20" />
-        </button>
-      </header>
-
-      <div class="drawer-body">
-        <section class="drawer-section" aria-label="提示音">
+    <EditSheet v-if="opened" title="提醒设置" caption="时光小屋" :icon="Bell" @close="close" @submit="close">
+        <fieldset class="edit-sheet-section">
+          <legend>提示音</legend>
           <label v-for="item in soundSwitches" :key="item.key" class="setting-switch">
             <span>{{ item.label }}</span>
             <input v-model="feedback.settings[item.key]" class="switch-input" type="checkbox" role="switch" />
@@ -125,12 +117,13 @@ defineExpose({ open, close })
             </select>
           </label>
           <button class="btn btn-quiet preview-button" type="button" @click="preview">
-            <Volume2 :size="16" /> 试听
+            <Volume2 :size="16" aria-hidden="true" /> 试听
           </button>
           <p v-if="previewMessage" class="muted setting-help" role="status">{{ previewMessage }}</p>
-        </section>
+        </fieldset>
 
-        <section class="drawer-section vibration-section" aria-label="震动">
+        <fieldset class="edit-sheet-section">
+          <legend>震动</legend>
           <label class="setting-switch" :class="{ 'is-disabled': !feedback.vibrationSupported }">
             <span>手机震动</span>
             <input v-model="feedback.settings.vibrate" class="switch-input" type="checkbox" role="switch"
@@ -149,11 +142,12 @@ defineExpose({ open, close })
             </select>
           </label>
           <button class="btn btn-quiet preview-button" type="button" :disabled="!feedback.vibrationSupported" @click="previewVibration">
-            <Vibrate :size="16" /> 测试震动
+            <Vibrate :size="16" aria-hidden="true" /> 测试震动
           </button>
           <p v-if="vibrationMessage" class="muted setting-help" role="status">{{ vibrationMessage }}</p>
-        </section>
-        <section v-if="native" class="drawer-section" aria-label="系统通知">
+        </fieldset>
+        <fieldset v-if="native" class="edit-sheet-section">
+          <legend>系统通知</legend>
           <label class="setting-switch">
             <span>后台计时</span>
             <input class="switch-input" type="checkbox" role="switch" :checked="canContinue && feedback.settings.backgroundAlerts"
@@ -162,40 +156,19 @@ defineExpose({ open, close })
           </label>
           <p v-if="!canContinue" class="muted setting-help">当前系统无法显示常驻计时通知，切到后台时会暂停。</p>
           <p v-else-if="notificationMessage" class="muted setting-help" role="status">{{ notificationMessage }}</p>
-        </section>
-      </div>
-
-      <footer class="drawer-footer muted">
-        提示音走系统媒体音量，请调高媒体音量；iOS 侧边静音拨片不影响提示音。
-        <p class="setting-help">在缺少媒体音频会话支持的旧版 iOS 浏览器上，静音时可能听不到提示音。</p>
-      </footer>
-    </dialog>
+        </fieldset>
+        <p class="muted setting-help">提示音使用系统媒体音量。部分旧版 iOS 浏览器开启系统静音时，可能听不到提示音。</p>
+        <template #actions>
+          <button class="btn btn-primary" type="submit">完成</button>
+        </template>
+    </EditSheet>
   </Teleport>
 </template>
 
 <style scoped>
-.reminder-drawer {
-  position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; overflow: hidden;
-  width: min(100%, 390px); max-width: none; height: 100%; max-height: none;
-  height: 100dvh; color: var(--text); background: var(--surface);
-  border: 0; border-inline-start: 1px solid var(--line);
-  box-shadow: -8px 0 28px #0002;
-}
-.reminder-drawer[open] { display: flex; flex-direction: column; }
-.reminder-drawer::backdrop { background: #18142166; }
-.drawer-header, .drawer-header { padding-top: max(15px, var(--sx-safe-top)); }
-.drawer-footer { padding: 15px 20px; }
-.drawer-header {
-  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px;
-  border-block-end: 1px solid var(--line);
-}
-.drawer-header h2 { margin: 0; font: 700 1.1rem/1.3 var(--serif); }
-.drawer-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; }
-.drawer-section { display: grid; gap: 13px; }
-.vibration-section { margin-block-start: 17px; padding-block-start: 17px; border-block-start: 1px solid var(--line); }
 .setting-switch {
   position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 33px; color: var(--text); font-weight: 650; font-size: 13px; cursor: pointer;
+  min-height: 44px; color: var(--text); font-weight: 650; font-size: 13px; cursor: pointer;
 }
 .setting-switch.is-disabled { color: var(--muted); cursor: default; }
 .switch-input {
@@ -219,13 +192,9 @@ defineExpose({ open, close })
 .volume-heading output { color: var(--accent); font-variant-numeric: tabular-nums; }
 .volume-slider { width: 100%; min-height: 24px; margin: 0; accent-color: var(--accent); }
 .volume-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.volume-presets .btn { min-height: 31px; padding: 3px 7px; }
+.volume-presets .btn { min-height: 44px; padding: 4px; white-space:nowrap; }
 .volume-presets [aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .preview-button { justify-self: start; }
 .setting-help { margin: 0; font-size: 12px; }
 select:disabled { opacity: .58; }
-.drawer-footer {
-  flex: none; padding-block-end: max(15px, var(--sx-safe-bottom));
-  border-block-start: 1px solid var(--line); background: var(--surface-alt); font-size: 12px; line-height: 1.65;
-}
 </style>

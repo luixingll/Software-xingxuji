@@ -1,7 +1,7 @@
 <script setup>
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
-import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check, Clock3, Feather, Film, Footprints, Hourglass, MapPin, NotebookPen, Plus, Timer, UsersRound } from 'lucide-vue-next'
+import { ArrowUpRight, BookOpen, CalendarDays, Check, Clock3, Feather, Film, Footprints, Hourglass, MapPin, NotebookPen, Timer, UsersRound } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import ChartPanel from '../components/LazyChartPanel.js'
@@ -18,6 +18,8 @@ import { isNativeApp } from '../utils/platform.ts'
 
 const now = ref(new Date())
 const summary = ref(null)
+const trendExpanded = ref(false)
+const activityExpanded = ref(false)
 const error = ref('')
 const pending = ref(true)
 const cachedAt = ref(0)
@@ -35,7 +37,7 @@ const hour = computed(() => Number(hourFormat.format(now.value)))
 const greeting = computed(() => hour.value < 6 ? '夜深了' : hour.value < 12 ? '早上好' : hour.value < 18 ? '下午好' : '晚上好')
 const dateText = computed(() => new Intl.DateTimeFormat('zh-CN', {
   timeZone: RECORD_TIME_ZONE, month: 'long', day: 'numeric', weekday: 'long',
-}).format(now.value))
+}).format(now.value).replace('星期',' · 周'))
 
 function readDismissal() {
   if (!user.value) { dismissedDay.value = ''; return }
@@ -81,14 +83,15 @@ const metrics = computed(() => {
   const data = summary.value
   return [
     {
-      name: '今日专注时长', value: formatAccountDuration(data?.focus.periods.today.totalSec), icon: Clock3, theme: 'violet', path: '/study',
+      name: '今日专注时长', value: Math.floor((data?.focus.periods.today.totalSec ?? 0)/60), suffix:'分', path:'/study',
     },
-    { name: '今日打卡数量', value: data?.checkinCount, suffix: '次', icon: CalendarDays, theme: 'sage', path: '/habits' },
-    { name: '今日留痕记录', value: data?.newRecords, suffix: '条', icon: Plus, theme: 'oat', path: '/wanxiang' },
+    { name: '今日打卡数量', value: data?.checkinCount, suffix:'次', path:'/habits' },
+    { name: '今日留痕记录', value: data?.newRecords, suffix:'条', path:'/wanxiang' },
   ]
 })
 const labels = computed(() => summary.value?.focus.monthTrend.map(({ date }) => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`) ?? [])
 const series = computed(() => summary.value?.focus.monthTrend.map(({ durationSec }) => durationSec) ?? [])
+const hasTrend = computed(() => series.value.some(seconds => seconds > 0))
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: RECORD_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 function relativeDate(timestamp) {
@@ -155,7 +158,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="dashboard">
+    <div class="dashboard-lead">
     <HomeGreeting :name="profileName" :greeting="greeting" :date-text="dateText" :birthday="birthdayGreeting" @dismiss="dismissBirthday" />
+    <section class="panel dashboard-metrics" aria-labelledby="overview-heading">
+      <h2 id="overview-heading">今日概览</h2>
+      <div class="overview-grid overview-strip">
+        <RouterLink v-for="item in metrics" :key="item.name" class="overview-card" :to="item.path" :replace="isNativeApp()">
+          <div class="metric-copy"><div class="metric-title">{{ item.name }}</div>
+            <div class="metric-value">
+              <strong :class="{ 'muted': item.value === 0 }">{{ summary ? item.value : '—' }}</strong>
+              <span v-if="item.suffix">{{ item.suffix }}</span>
+            </div>
+          </div>
+        </RouterLink>
+      </div>
+    </section>
+    </div>
     <p v-if="birthdayNotice" class="muted" role="status">{{ birthdayNotice }}</p>
 
     <div v-if="error" class="dashboard-error">
@@ -164,56 +182,46 @@ onBeforeUnmount(() => {
     </div>
     <p v-else-if="cachedAt" class="muted" role="status">显示今天 {{ timeFormat.format(cachedAt) }} 的数据，正在更新…</p>
 
-    <section class="dashboard-section" aria-labelledby="overview-heading">
-      <div class="section-title"><h2 id="overview-heading">今日概览</h2><span class="section-date">{{ dateText }}</span></div>
-      <div class="overview-grid">
-        <RouterLink v-for="item in metrics" :key="item.name" class="panel overview-card" :to="item.path" :replace="isNativeApp()">
-          <span class="palette-icon" :class="item.theme"><component :is="item.icon" :size="20" :stroke-width="1.7" /></span>
-          <div class="metric-copy"><div class="metric-title">{{ item.name }}</div>
-            <div class="metric-value">
-              <strong :class="{ 'metric-duration': !item.suffix }">{{ summary ? item.value : '—' }}</strong>
-              <span v-if="item.suffix">{{ item.suffix }}</span>
-            </div>
-          </div>
-          <ArrowUpRight class="overview-arrow" :size="15" aria-hidden="true" />
-        </RouterLink>
-      </div>
-    </section>
-
     <section class="dashboard-section" aria-labelledby="shortcuts-heading">
       <div class="section-title"><h2 id="shortcuts-heading">快捷入口</h2></div>
-      <div class="overview-grid">
-        <RouterLink v-for="item in shortcuts" :key="item.name" class="panel shortcut-card" :to="item.path" :replace="isNativeApp()">
+      <div class="dashboard-shortcuts panel">
+        <RouterLink v-for="item in shortcuts" :key="item.name" class="shortcut-card" :to="item.path" :replace="isNativeApp()">
           <span class="palette-icon" :class="item.theme"><component :is="item.icon" :size="22" :stroke-width="1.55" /></span>
-          <span><strong>{{ item.name }}</strong><small>{{ item.note }}</small></span>
-          <ArrowRight :size="17" class="shortcut-arrow" />
+          <span class="shortcut-copy"><strong>{{ item.name }}</strong><small>{{ item.note }}</small></span>
+          <ArrowUpRight :size="16" aria-hidden="true" class="shortcut-arrow" />
         </RouterLink>
       </div>
     </section>
 
     <div class="dashboard-insights">
-      <section class="panel insight-panel" aria-labelledby="trend-heading">
-        <div class="insight-heading"><h2 id="trend-heading">本月专注趋势</h2><span v-if="summary" class="tag tabular-nums">{{ formatAccountDuration(summary.focus.periods.month.totalSec) }}</span></div>
+      <section class="panel insight-panel" :class="{ 'trend-expanded':trendExpanded }" aria-labelledby="trend-heading">
+        <div class="insight-heading"><h2 id="trend-heading"><button type="button" :aria-expanded="trendExpanded" @click="trendExpanded=!trendExpanded">本月专注趋势</button></h2>
+          <span v-if="summary" class="tag tabular-nums">{{ formatAccountDuration(summary.focus.periods.month.totalSec) }}</span></div>
         <LoadState v-if="pending" state="loading" kind="chart" />
-        <ChartPanel v-else-if="summary" :labels="labels" :seconds="series" type="line" />
+        <ChartPanel v-else-if="hasTrend" :labels="labels" :seconds="series" type="line" report />
+        <p v-else-if="summary" class="muted">本月暂无专注记录。</p>
       </section>
       <section class="panel insight-panel flows" aria-labelledby="activity-heading">
         <div class="insight-heading"><h2 id="activity-heading">今日动态</h2></div>
         <LoadState v-if="pending" state="loading" />
-        <p v-else-if="summary && !summary.recent.length" class="empty-state">完成一次专注、打卡或记录后，动态将在这里出现。</p>
-        <PagedFeed v-else-if="summary" tag="ul" row-tag="li" list-class="activity-list" :estimate="68" :first="summary.recent" :total="summary.recentTotal" :load-page="loadNext">
+        <p v-else-if="summary && !summary.recent.length" class="activity-empty muted">今天还没有记录。 <RouterLink to="/wanxiang">去记录 ›</RouterLink></p>
+        <PagedFeed v-else-if="summary" :key="activityExpanded" tag="ul" row-tag="li" list-class="activity-list" :estimate="56"
+          :first="activityExpanded ? summary.recent : summary.recent.slice(0,4)" :total="activityExpanded ? summary.recentTotal : Math.min(4,summary.recentTotal)" :load-page="loadNext">
           <template #default="{ row: entry }">
             <div v-if="entry.kind === 'diary'" class="activity-item">
               <span class="palette-icon sage"><NotebookPen :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
               <span class="activity-copy"><strong>写了一篇日记</strong></span>
             </div>
             <RouterLink v-else :to="activityTarget(entry)" class="activity-item">
-              <span class="palette-icon" :class="activity[entry.kind].theme"><component :is="activityIcon(entry)" :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
+              <span class="palette-icon" :class="[activity[entry.kind].theme,`record-theme-${entry.kind}`]"><component :is="activityIcon(entry)" :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
               <span class="activity-copy"><strong>{{ entry.title }}</strong><small class="tabular-nums">{{ activity[entry.kind].type }}{{ entry.duration_sec ? ` · ${formatAccountDuration(entry.duration_sec)}` : '' }}</small></span>
               <time :datetime="entry.created_at">{{ relativeDate(entry.created_at) }}</time>
             </RouterLink>
           </template>
         </PagedFeed>
+        <button v-if="summary?.recentTotal > 4" type="button" class="text-button activity-more" :aria-expanded="activityExpanded" @click="activityExpanded=!activityExpanded">
+          {{ activityExpanded ? '收起' : '查看全部 ›' }}
+        </button>
       </section>
     </div>
   </div>

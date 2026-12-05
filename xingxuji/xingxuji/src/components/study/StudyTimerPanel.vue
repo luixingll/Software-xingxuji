@@ -236,7 +236,8 @@ defineExpose({ openPure, closePure, focusTask })
 
 <style scoped>
 .timer-spot { min-width: 0; }
-.timer-panel { padding: clamp(18px, 2.45vw, 28px); min-width: 0; container-type: inline-size; }
+.timer-panel { padding:clamp(16px,2.45vw,28px); min-width:0; container-type:inline-size; border-radius:20px;
+  background:radial-gradient(ellipse at center 34%,var(--accent-soft),transparent 70%),var(--surface); }
 .timer-heading, .pure-toolbar, .timer-actions, .decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .timer-heading { justify-content: space-between; }
 .timer-heading h2, .decision-dialog h2 { font-weight: 700; font-size: 1.1rem; margin: 0; }
@@ -246,9 +247,10 @@ defineExpose({ openPure, closePure, focusTask })
 .timer-content, .timer-config, .countdown-config { display: grid; min-width: 0; gap: 12px; }
 .timer-content { gap: 22px; align-items: start; }
 .timer-display { display: grid; gap: 14px; min-width: 0; justify-items: center; align-self: center; }
-.timer-ring { width: min(100%, 210px); aspect-ratio: 1; padding: 6px; border-radius: 50%; background: conic-gradient(var(--accent) var(--progress), var(--accent-soft) 0deg); }
+.timer-ring { width:min(100%,218px); aspect-ratio:1; padding:7px; border-radius:50%; border:1px solid var(--line);
+  background:conic-gradient(var(--accent) var(--progress),var(--accent-soft) 0deg); box-shadow:0 10px 28px #321c4224; }
 .timer-dial { display: flex; width: 100%; height: 100%; flex-direction: column; justify-content: center; align-items: center; gap: 5px; border-radius: 50%; background: var(--surface); }
-.timer-value { font-family: var(--serif); font-variant-numeric: tabular-nums; font-size: clamp(2rem, 5.1vw, 3.15rem); line-height: 1.08; }
+.timer-value { font:650 clamp(2rem,8vw,3.15rem)/1.08 var(--sans); font-variant-numeric:tabular-nums; }
 .timer-phase, .rest-toggle { color: var(--muted); font-size: .8rem; }
 .timer-actions { justify-content: center; }
 .timer-field { min-width: 0; display: grid; gap: 4px; font-size: .8rem; font-weight: 650; }

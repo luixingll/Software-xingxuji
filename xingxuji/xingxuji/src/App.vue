@@ -18,7 +18,6 @@ import { startImageKitQueue } from './lib/imageKitPhotos.js'
 import NavigationDrawer from './components/NavigationDrawer.vue'
 import TopNavigation from './components/TopNavigation.vue'
 import ProfileAvatar from './components/profile/ProfileAvatar.vue'
-import { recordSectionTitle } from './components/records/recordKinds.js'
 import { profileAvatar, profileAvatarCloud, profileName, profileTheme as theme, startProfileSync, toggleProfileTheme } from './lib/profileData.js'
 import { isWebAccount, checkAdministrator, isAdministrator, unreadMessages, refreshUnreadMessages } from './lib/webManagement.js'
 import { createAppBack } from './utils/appBack.js'
@@ -29,9 +28,7 @@ const SyncConflictDialog = defineAsyncComponent(() => import('./components/SyncC
 const SearchPalette = defineAsyncComponent(() => import('./components/SearchPalette.vue'))
 const route = useRoute()
 const router = useRouter()
-const topbarTitle = computed(() => route.name === 'record-detail'
-  ? recordSectionTitle(route.params.kind, route.meta.title)
-  : route.meta.title)
+const topbarTitle = computed(() => route.meta.title)
 const standaloneRoutes = new Set(['login','welcome','reset-password'])
 const showLogout = !demoMode
 const cloudConnected = ref(false)
@@ -60,7 +57,7 @@ const appBack = createAppBack(router, message => {
 })
 provide('xingxuji-back', () => appBack.back())
 const native = appStore.platform.native
-const showBack = computed(() => native && route.name !== 'home')
+const showBack = computed(() => route.name !== 'home' && (native || route.meta.section === 'records' || Boolean(route.query.day || route.query.wish)))
 watch([navOpen,activeArchiveId], async ([open, archive], _, onCleanup) => {
   if (!open) return
   let current = true
@@ -260,7 +257,7 @@ function searchShortcut(event) {
 </template>
 
 <style scoped>
-.app-reminder { position: fixed; z-index: 6; bottom: calc(12px + var(--sx-safe-bottom)); right: calc(12px + var(--sx-safe-right));
+.app-reminder { position: fixed; z-index: 6; bottom: calc(12px + var(--sx-safe-bottom) + var(--bottom-action-inset, 0px)); right: calc(12px + var(--sx-safe-right));
   max-width: min(360px,calc(100vw - 32px)); white-space:pre-line; background:var(--surface); border:1px solid var(--line); box-shadow:var(--shadow); }
 .topbar-avatar { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; flex: none; }
 .app-exit-hint { position: fixed; z-index: 8; inset-inline: 0; width: fit-content; max-width: 90%;

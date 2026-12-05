@@ -2,7 +2,7 @@
 import { optimisticUpdate } from '../lib/optimisticUpdate.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, List, NotebookPen, PencilLine, Search } from 'lucide-vue-next'
+import { CalendarDays, List, NotebookPen, PencilLine, Search } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DiaryCalendar from '../components/diary/DiaryCalendar.vue'
@@ -216,9 +216,8 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <section v-if="day" class="diary-page" aria-labelledby="diary-detail-heading">
-    <PageHeader :eyebrow-icon="NotebookPen" eyebrow-text="朝夕簿" title="日记详情" title-id="diary-detail-heading"
-      show-back back-label="朝夕簿" back-to="/diary" />
+  <section v-if="day" class="diary-page compact-page compact-detail" aria-labelledby="diary-detail-heading">
+    <PageHeader compact title="日记详情" title-id="diary-detail-heading" :mark="NotebookPen" />
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
     <p v-if="actionError && !deleting" class="status-error" role="alert">{{ actionError }}</p>
     <LoadState v-if="detailLoading" state="loading" />
@@ -226,9 +225,8 @@ async function confirmDelete() {
     <DiaryCard v-else-if="detail" :entry="detail" :busy="busy || opening" detail @edit="edit" @archive="archive" @remove="askDelete" />
     <LoadState v-else state="empty" message="找不到这篇日记。" />
   </section>
-  <section v-else class="diary-page" aria-labelledby="diary-heading">
-    <PageHeader class="diary-page-heading" :eyebrow-icon="NotebookPen" eyebrow-text="日记"
-      title="朝夕簿" title-id="diary-heading" subtitle="一天一篇，留给后来的自己。" />
+  <section v-else class="diary-page compact-page" aria-labelledby="diary-heading">
+    <PageHeader compact title="朝夕簿" title-id="diary-heading" :mark="NotebookPen" />
     <div class="panel diary-today overflow-hidden">
       <div>
         <p class="muted tabular-nums">{{ today }}</p>
@@ -238,17 +236,27 @@ async function confirmDelete() {
         <PencilLine :size="17" aria-hidden="true" /> 写今天
       </button>
     </div>
+    <div v-if="stats" class="diary-stats tabular-nums muted" aria-label="日记统计">
+      <span><strong>{{ formatter.format(stats.monthly) }}</strong><small>本月篇数</small></span>
+      <span><strong>{{ formatter.format(stats.streak) }}</strong><small>连续天数</small></span>
+      <span><strong>{{ formatter.format(stats.total) }}</strong><small>累计篇数</small></span>
+      <span><strong>{{ formatter.format(stats.words) }}</strong><small>总字数</small></span>
+    </div>
 
-    <div class="diary-toolbar" aria-label="日记视图">
-      <button class="btn diary-touch" type="button" :class="view === 'timeline' ? 'btn-primary' : 'btn-quiet'"
+    <div class="peek-switch" role="group" aria-label="日记视图">
+      <button type="button"
         :aria-pressed="view === 'timeline'" @click="view = 'timeline'"><List :size="17" aria-hidden="true" /> 时间线</button>
-      <button class="btn diary-touch" type="button" :class="view === 'calendar' ? 'btn-primary' : 'btn-quiet'"
+      <button type="button"
         :aria-pressed="view === 'calendar'" @click="view = 'calendar'"><CalendarDays :size="17" aria-hidden="true" /> 日历</button>
     </div>
     <div v-if="view === 'timeline'" class="diary-list-controls">
-      <div class="diary-toolbar" aria-label="筛选">
-        <button v-for="(label, value) in filters" :key="value" class="btn diary-touch" type="button" :aria-pressed="filter === value"
-          :class="filter === value ? 'btn-primary' : 'btn-quiet'" @click="applyFilter(value)">{{ label }}</button>
+      <div class="pill-row" aria-label="筛选">
+        <button v-for="(label, value) in filters" :key="value" class="pill" type="button" :aria-pressed="filter === value"
+          @click="applyFilter(value)">{{ label }}</button>
+      </div>
+      <div class="pill-row" aria-label="归档状态">
+        <button class="pill" type="button" :aria-pressed="!archiveOpen" @click="archiveOpen=false">未归档</button>
+        <button class="pill" type="button" :aria-pressed="archiveOpen" @click="archiveOpen=true">已归档 {{ data?.archived.total ?? 0 }}</button>
       </div>
       <label class="diary-search">
         <input v-model="search" type="search" maxlength="100" aria-label="搜索标题或正文" placeholder="搜索标题或正文" />
@@ -265,8 +273,8 @@ async function confirmDelete() {
     </div>
     <template v-else-if="data">
       <DiaryCalendar v-if="view === 'calendar'" :month="month" :today="today" :dates="returnedMonth === month ? data.dates : []"
-        :streak="stats?.streak" @month="selectMonth" @today="goToday" @edit="edit" />
-      <template v-else>
+        :streak="stats?.streak" @month="selectMonth" @today="goToday" @edit="edit" @view="openDetail" />
+      <template v-else-if="!archiveOpen">
         <p v-if="!data.active.total" class="panel diary-empty muted">{{ term || filter !== 'all' ? '没有符合条件的日记。' : '还没有日记。' }}</p>
         <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="data.active.rows" :total="data.active.total" :load-page="number => loadNext('active',number)">
           <template #default="{ row: entry }">
@@ -274,14 +282,8 @@ async function confirmDelete() {
           </template>
         </PagedFeed>
       </template>
-      <section aria-labelledby="diary-archived-heading" class="diary-timeline">
-        <h2 id="diary-archived-heading" class="panel diary-archive-heading">
-          <button class="diary-touch diary-archive-toggle" type="button" :aria-expanded="archiveOpen" aria-controls="diary-archive-content" @click="archiveOpen = !archiveOpen">
-            <span>已归档 <small class="muted tabular-nums">{{ data.archived.total }}</small></span>
-            <ChevronDown :size="18" :class="{ 'diary-rotate': archiveOpen }" aria-hidden="true" />
-          </button>
-        </h2>
-        <div v-if="archiveOpen" id="diary-archive-content" class="diary-timeline">
+      <section v-else class="diary-timeline" aria-label="已归档日记">
+        <div class="diary-timeline">
           <p v-if="!data.archived.total" class="muted diary-empty">暂无归档日记。</p>
           <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="data.archived.rows" :total="data.archived.total" :load-page="number => loadNext('archived',number)">
             <template #default="{ row: entry }">
@@ -290,12 +292,6 @@ async function confirmDelete() {
           </PagedFeed>
         </div>
       </section>
-      <footer v-if="stats" class="panel diary-stats tabular-nums muted" aria-label="日记统计">
-        <span>本月 <strong>{{ formatter.format(stats.monthly) }}</strong> 篇</span>
-        <span>连续记录 <strong>{{ formatter.format(stats.streak) }}</strong> 天</span>
-        <span>累计 <strong>{{ formatter.format(stats.total) }}</strong> 篇</span>
-        <span>总字数 <strong>{{ formatter.format(stats.words) }}</strong></span>
-      </footer>
     </template>
   </section>
 

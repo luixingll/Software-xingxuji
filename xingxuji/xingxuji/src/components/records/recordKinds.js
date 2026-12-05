@@ -55,8 +55,7 @@ export const recordKinds = {
 export const bookStatuses = recordStatuses.book
 
 export function recordSectionTitle(kind, sectionTitle) {
-  const name = recordKinds[kind]?.name
-  return name ? `万象留痕 · ${name}` : sectionTitle
+  return recordKinds[kind]?.name ?? sectionTitle
 }
 
 export function safeImageUrl(value) {

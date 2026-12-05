@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ChevronDown, Ellipsis, Handshake, Phone, Plus, UsersRound, Utensils, X } from 'lucide-vue-next'
+import { Plus, UsersRound, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
 import PagedFeed from '../components/PagedFeed.vue'
@@ -9,8 +9,6 @@ import SocialCard from '../components/records/SocialCard.vue'
 import SocialEditor from '../components/records/SocialEditor.vue'
 import ContactDirectory from '../components/records/ContactDirectory.vue'
 import RecordDateFilter from '../components/records/RecordDateFilter.vue'
-import RecordStatusIcon from '../components/records/RecordStatusIcon.vue'
-import { recordKinds } from '../components/records/recordKinds.js'
 import { wanxiangRange } from '../lib/wanxiang.js'
 import { localDate } from '../lib/dates.js'
 import { startTaskClock } from '../lib/taskClock.js'
@@ -31,8 +29,6 @@ const period = ref('month')
 const month = ref('')
 const range = computed(() => wanxiangRange(period.value, month.value, today.value))
 const filters = computed(() => ({ person:person.value, archived:archived.value, ...range.value }))
-const typeMenu = ref(null)
-const icons = { '':UsersRound, meal:Utensils, meet:Handshake, call:Phone, other:Ellipsis }
 const types = { '':'全部类型', ...socialTypes }
 const counts = shallowRef({})
 const result = shallowRef(null)
@@ -57,8 +53,6 @@ function typeCount(value) {
 
 function selectType(value) {
   type.value = value
-  typeMenu.value.open = false
-  typeMenu.value.querySelector('summary')?.focus()
 }
 
 async function refresh(background = false) {
@@ -165,49 +159,28 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <section class="social-page record-theme record-theme-social">
-    <PageHeader class="social-page-header" :title="id ? '情谊记录详情' : '万象留痕 · 人间留味'"
-      :subtitle="id ? undefined : recordKinds.social.description" show-back
-      :back-label="id ? '人间留味' : '万象留痕'" :back-to="id ? listRoute : '/wanxiang'">
+  <section class="compact-page record-theme record-theme-social" :class="{'compact-detail':id}">
+    <PageHeader v-if="!id" compact title="人间留味" tag="情谊" :mark="UsersRound">
       <template v-if="!id && !directory" #actions>
-        <button type="button" class="btn btn-primary min-h-11" @click="openEditor()"><Plus :size="18" aria-hidden="true" /> 添加情谊记录</button>
+        <button type="button" class="btn btn-primary" aria-label="添加情谊记录" @click="openEditor()"><Plus :size="15" aria-hidden="true" /> 添加</button>
       </template>
     </PageHeader>
 
-    <nav v-if="!id" class="flex gap-2" aria-label="人间留味视图">
-      <RouterLink :to="listRoute" class="btn min-h-11" :class="directory?'btn-quiet':'btn-primary'" :aria-current="directory?undefined:'page'">记录</RouterLink>
-      <RouterLink :to="{...listRoute, query:{tab:'contacts'}}" class="btn min-h-11" :class="directory?'btn-primary':'btn-quiet'" :aria-current="directory?'page':undefined">好友录</RouterLink>
+    <nav v-if="!id" class="peek-switch" aria-label="人间留味视图">
+      <RouterLink :to="listRoute" :aria-current="directory?undefined:'page'">记录</RouterLink>
+      <RouterLink :to="{...listRoute, query:{tab:'contacts'}}" :aria-current="directory?'page':undefined">好友录</RouterLink>
     </nav>
     <ContactDirectory v-if="directory" />
     <template v-else>
       <template v-if="!id">
-        <div class="flex flex-wrap items-end gap-2" aria-label="情谊记录筛选">
-          <RecordDateFilter v-model:period="period" v-model:month="month" />
-          <label class="grid gap-1 text-sm muted">归档状态
-            <select v-model="archived" class="field min-h-11">
-              <option :value="false">未归档</option>
-              <option :value="true">已归档</option>
-            </select>
-          </label>
-          <button v-if="person" type="button" class="btn btn-quiet social-touch" :aria-label="`清除参与人筛选 ${person}`" @click="person = ''">{{ person }} <X :size="14" /></button>
-        </div>
-        <details ref="typeMenu" class="social-type-select" data-back-menu @keydown.esc.stop="typeMenu.open = false; typeMenu.querySelector('summary')?.focus()">
-          <summary class="panel social-type-card p-4 min-h-11">
-            <RecordStatusIcon :icon="icons[type]" />
-            <span class="grid gap-1">
-              <strong>{{ types[type] }}</strong>
-              <span class="muted text-sm tabular-nums">{{ loading ? '正在统计…' : error ? '统计暂不可用' : `记录 ${typeCount(type)} 条` }}</span>
-            </span>
-            <ChevronDown :size="18" class="muted ml-auto shrink-0" aria-hidden="true" />
-          </summary>
-          <ul class="panel social-type-options" aria-label="情谊类型">
-            <li v-for="(label, value) in types" :key="value">
-              <button class="btn w-full min-h-11 justify-between" :class="type === value ? 'btn-primary' : 'btn-quiet'" type="button" :aria-pressed="type === value" @click="selectType(value)">
-                <span>{{ label }}</span><span class="tabular-nums">{{ loading || error ? '—' : typeCount(value) + ' 条' }}</span>
-              </button>
-            </li>
-          </ul>
-        </details>
+        <RecordDateFilter v-model:period="period" v-model:month="month">
+          <span class="muted text-xs shrink-0">归档</span>
+          <button v-for="arch in [false,true]" :key="String(arch)" class="pill" type="button" :aria-pressed="archived===arch"
+            @click="archived=arch">{{ arch?'已归档':'未归档' }}</button>
+          <button v-for="(label,value) in types" :key="value" class="pill" type="button" :aria-pressed="type===value"
+            @click="selectType(value)">{{ label === '全部类型' ? '全部' : label }}<span v-if="!loading&&!error">{{ typeCount(value) }}</span></button>
+          <button v-if="person" type="button" class="pill" :aria-label="`清除参与人筛选 ${person}`" @click="person=''">{{ person }} <X :size="12" /></button>
+        </RecordDateFilter>
       </template>
 
       <p v-if="message" class="muted" role="status">{{ message }}</p>
@@ -219,6 +192,7 @@ async function confirmDelete() {
         <LoadState v-else state="empty" message="找不到这条情谊记录。" />
       </template>
       <template v-else-if="result">
+        <h2 v-if="result.total" class="text-sm font-semibold tabular-nums">记录 · {{ result.total }} 条</h2>
         <LoadState v-if="!result.total" state="empty" :message="archived ? '暂无符合条件的已归档情谊记录。' : '暂无符合条件的情谊记录。'" />
         <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="result.rows" :total="result.total" :load-page="loadNext">
           <template #default="{ row }">
@@ -243,13 +217,6 @@ async function confirmDelete() {
 </template>
 
 <style scoped>
-.social-page { display: grid; gap: 1rem; min-width: 0; }
-.social-page-header { margin-bottom: 0; }
-.social-type-select { position: relative; z-index: 2; }
-.social-type-card { display: flex; align-items: center; width: 100%; gap: .65rem; cursor: pointer; list-style: none; }
-.social-type-card::-webkit-details-marker { display: none; }
-.social-type-card :deep(.record-status-icon) { flex: 0 0 2.5rem; }
-.social-type-options { position: absolute; top: 100%; inset-inline: 0; padding: .45rem; display: grid; gap: .25rem; }
 .social-touch { min-width: 44px; min-height: 44px; overflow-wrap: anywhere; text-align: start; }
 .social-dialog { color: var(--text); width: min(26rem, calc(100% - 1.5rem)); margin: auto; padding: .85rem; }
 .social-dialog[open] { display: grid; gap: .65rem; }

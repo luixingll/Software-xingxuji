@@ -80,26 +80,24 @@ function ask(row) {
 </script>
 
 <template>
-  <section class="grid gap-4 min-w-0">
-    <PageHeader :eyebrow-icon="Feather" eyebrow-text="随笔记录" title="万象留痕 · 随笔"
-      :subtitle="recordKinds.essay.description" show-back :back-label="id?'随笔':'万象留痕'" :back-to="id?'/wanxiang/essay':'/wanxiang'">
-      <template v-if="!id" #actions><button class="btn btn-primary min-h-11" @click="editing={row:null}">+ 新增随笔</button></template>
+  <section class="compact-page" :class="{'compact-detail':id}">
+    <PageHeader v-if="!id" compact title="随笔" :mark="Feather">
+      <template #actions><button class="btn btn-primary" aria-label="新增随笔" @click="editing={row:null}">+ 新增</button></template>
     </PageHeader>
     <template v-if="!id">
       <div class="flex flex-wrap items-end gap-2" aria-label="随笔筛选">
         <template v-if="view!=='trash'">
-          <RecordDateFilter v-model:period="period" v-model:month="month" />
-          <label class="grid gap-1 text-sm muted">归档状态
-            <select v-model="view" class="field min-h-11">
-              <option value="active">未归档</option>
-              <option value="archived">已归档</option>
-            </select>
-          </label>
+          <RecordDateFilter v-model:period="period" v-model:month="month">
+            <span class="muted text-xs shrink-0">归档</span>
+            <button v-for="[key,label] in [['active','未归档'],['archived','已归档']]" :key="key" class="pill" type="button"
+              :aria-pressed="view===key" @click="view=key">{{ label }}</button>
+          </RecordDateFilter>
         </template>
         <button v-if="!activeArchiveId" class="btn btn-quiet min-h-11" type="button"
           @click="view=view==='trash'?'active':'trash'">{{ view==='trash'?'返回随笔':'回收站' }}</button>
       </div>
     </template>
+    <h2 v-if="!id&&!loading&&!error&&total" class="text-sm font-semibold tabular-nums">共 {{ total }} 篇</h2>
     <LoadState v-if="loading" state="loading" />
     <LoadState v-else-if="error&&!deleting" state="error" :message="error" @retry="refresh()" />
     <template v-else-if="id">

@@ -13,6 +13,7 @@ import { startNativeLifecycle } from './utils/nativeLifecycle.js'
 import { clearLegacyTimerNotifications } from './utils/nativeNotifications.js'
 import { clearLegacyTimerStorage } from './components/study/studyPreferences.js'
 import './style.css'
+import './beauty.css'
 
 const router = createRouter({
   history: appStore.direct ? createMemoryHistory() : appStore.platform.web ? createWebHistory() : createWebHashHistory(),
@@ -56,8 +57,8 @@ const router = createRouter({
     { path: '/habits', component: () => import('./pages/HabitsPage.vue'), name: 'habits', meta: { section: 'habits', title: '岁月循记' } },
     { path: '/habits/archived', component: () => import('./pages/HabitsPage.vue'), name: 'habits-archived', meta: { section: 'habits', title: '已归档习惯' } },
     { path: '/wanxiang', component: () => import('./pages/RecordsPage.vue'), name: 'records', meta: { section: 'records', title: '万象留痕' } },
-    { path: '/wanxiang/essay/:id?', component: () => import('./pages/EssayPage.vue'), name: 'essay', meta: { section: 'records', title: '万象留痕 · 随笔' } },
-    { path: '/wanxiang/social/:id?', component: () => import('./pages/SocialPage.vue'), name: 'social', meta: { section: 'records', title: '万象留痕 · 人间留味' } },
+    { path: '/wanxiang/essay/:id?', component: () => import('./pages/EssayPage.vue'), name: 'essay', meta: { section: 'records', title: '随笔' } },
+    { path: '/wanxiang/social/:id?', component: () => import('./pages/SocialPage.vue'), name: 'social', meta: { section: 'records', title: '人间留味' } },
     {
       path: '/wanxiang/:kind(book|exercise|movie|trip)/:id',
       component: () => import('./pages/RecordDetailPage.vue'),
@@ -85,9 +86,18 @@ const ready = Promise.all([startNativeLifecycle(), archiveReady.then(() => initi
 let warmedFor
 let cancelWarmup
 router.beforeEach(createStartupGuard(ready, () => Boolean(cloudUser.value), () => cloudBound.value))
-router.beforeEach(to => { to.meta.title = recordSectionTitle(to.params.kind, to.meta.title) })
+router.beforeEach(to => {
+  if (to.name === 'diary' && to.query.day || to.name === 'wishlist' && to.query.wish) {
+    const { day, wish, ...query } = to.query
+    to.meta.backTo = { name:to.name, query }
+  }
+  if (to.meta.section !== 'records' || to.name === 'records') return
+  to.meta.title = recordSectionTitle(to.params.kind, to.meta.title)
+  to.meta.backTo = to.name === 'record-photo-detail' ? { name:'record-detail', params:{ kind:to.params.kind } }
+    : to.params.id ? { name:to.name, params:{ id:'' } } : { name:'records' }
+})
 router.afterEach((to) => {
-  const title = recordSectionTitle(to.params.kind, to.meta.title ?? '动态首页')
+  const title = to.meta.title ?? '动态首页'
   document.title = `${title} · 星序集`
   if (to.name !== 'home') { cancelWarmup?.(); cancelWarmup = undefined; return }
   const owner = cloudUser.value?.id ?? (appStore.localArchive ? 'local' : null)

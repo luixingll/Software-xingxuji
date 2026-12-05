@@ -1,9 +1,9 @@
 <script setup>
-import './recordDialog.css'
 import { useFormDraft } from '../../lib/useFormDraft.js'
-import { computed, onMounted, reactive, ref } from 'vue'
-import { Star, X } from 'lucide-vue-next'
-import { saveEntry } from '../../repository/index.ts'
+import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
+import { ChevronDown, Search, Star, StarHalf } from 'lucide-vue-next'
+import EditSheet from '../EditSheet.vue'
+import { getRecord, saveEntry } from '../../repository/index.ts'
 import { localDate, minutesToSeconds, toDisplayMinutes } from '../../lib/dates.js'
 import { recordPhotoImages } from '../../repository/index.ts'
 import PhotoUploader from './PhotoUploader.vue'
@@ -12,6 +12,8 @@ import { dateFields } from '../../utils/chinadate.js'
 import { recordKinds } from './recordKinds.js'
 import { photoHttpUrl } from '../../lib/photoRecords.js'
 import { cleanExpenses, recordStatus, recordStatuses, sameArtwork, travelExpenseTypes, travelTotal } from '../../lib/wanxiang.js'
+import { cleanMetadata, exerciseMinutes, metadataDraft, recordMetadata } from '../../lib/recordMetadata.js'
+import { searchRecords } from '../../lib/recordSearch.js'
 
 const props = defineProps({
   kind: { type: String, required: true },
@@ -20,6 +22,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'saved'])
 const item = computed(() => recordKinds[props.kind])
+const titleId = useId()
 const original = props.entry
 const payload = original?.payload ?? {}
 const statusOptions = recordStatuses[props.kind]
@@ -61,6 +64,9 @@ const draft = reactive({
   itinerary: textValue(payload.itinerary),
   expenses: (payload.expenses ?? []).map(row=>({category:row.category,amount:row.amount,note:textValue(row.note)})),
   packing: (payload.packing_list ?? []).map(row=>({name:row.name,checked:Boolean(row.checked)})),
+  metadata: metadataDraft(props.kind, payload),
+  pagesRead: payload.pages_read ?? '',
+  returnUnknown: Boolean(payload.return_unknown),
 })
 const clearDraft = useFormDraft('record:' + props.kind + ':' + (original?.id ?? 'new'), draft, { version: original?.updated_at })
 const dialog = ref()
@@ -76,11 +82,54 @@ const stateNotice = ref('')
 const error = ref('')
 const saving = ref(false)
 const closing = ref(false)
-
-onMounted(() => {
-  dialog.value.showModal()
-  titleInput.value.focus()
+const titleMatches = ref(null)
+const finding = ref(false)
+const lookupError = ref('')
+let lookupRequest = 0
+onBeforeUnmount(() => { lookupRequest++ })
+const exerciseTypes = ['跑步','骑行','健身','徒步','游泳']
+const minutesFromClock = computed(() => exerciseMinutes(draft.metadata.start_time,draft.metadata.end_time))
+const totalPages = computed(() => Number(draft.metadata.total_pages)||0)
+const readCount = computed(() => Math.min(totalPages.value,Math.max(0,Number(draft.pagesRead)||0)))
+const readingProgress = computed(() => draft.status === 'finished' ? 100
+  : totalPages.value && draft.pagesRead !== '' ? Math.round(readCount.value/totalPages.value*100) : Number(draft.progress)||0)
+const movePace = computed(() => {
+  const distance = Number(draft.distance), time = Number(minutesFromClock.value ?? draft.durationMinutes)
+  return distance > 0 && time > 0 ? (time/distance).toFixed(1)+' 分／公里' : ''
 })
+const extraFields = computed(() => recordMetadata[props.kind].filter(field => !['total_pages','start_time','end_time'].includes(field.key)))
+
+async function lookupTitle() {
+  const term = draft.title.trim()
+  if (!term || finding.value) return
+  const request = ++lookupRequest
+  finding.value = true
+  lookupError.value = ''
+  try {
+    const rows = await searchRecords({term,kind:props.kind})
+    if (request === lookupRequest) titleMatches.value = rows.filter(row=>row.id!==original?.id).slice(0,5)
+  } catch {
+    if (request === lookupRequest) lookupError.value='暂时无法搜索档案。'
+  } finally { if (request === lookupRequest) finding.value=false }
+}
+async function fillFromRecord(row) {
+  const request = ++lookupRequest
+  finding.value = true
+  try {
+    const entry = await getRecord(row.id)
+    if (request !== lookupRequest || !entry) return
+    const prior = entry.payload ?? {}
+    draft.title = entry.title
+    for (const field of props.kind==='book' ? ['author','translator','publisher'] : ['director']) draft[field] = prior[field] ?? ''
+    if (props.kind === 'movie') draft.actors = (prior.actors ?? []).join('、')
+    const copy = metadataDraft(props.kind,prior)
+    for (const field of ['reread_count','rewatch_count','quote','quote_page']) if (Object.hasOwn(copy,field)) copy[field]=''
+    Object.assign(draft.metadata,copy)
+    titleMatches.value = null
+  } catch {
+    if (request === lookupRequest) lookupError.value='暂时无法读取这条记录。'
+  } finally { if (request === lookupRequest) finding.value=false }
+}
 
 async function close() {
   if (saving.value || closing.value || photosBusy.value) return
@@ -97,10 +146,12 @@ async function close() {
   }
 }
 
-function changeStatus(event) {
-  const status=event.target.value
+function changeStatus(status) {
+  if (draft.status === status) return
+  draft.status = status
   if (props.kind==='book' && status==='finished') {
     draft.progress=100
+    if (totalPages.value) draft.pagesRead=totalPages.value
     draft.end ||= draft.date > localDate() ? draft.date : localDate()
   }
   if (props.kind==='trip') {
@@ -118,7 +169,8 @@ function changeStatus(event) {
 
 function entryPayload() {
   if (props.kind==='book') return {author:draft.author.trim(),translator:draft.translator.trim(),publisher:draft.publisher.trim(),
-    progress:draft.status==='finished'?100:Number(draft.progress),rating:draft.rating||undefined}
+    progress:readingProgress.value,pages_read:totalPages.value && (draft.status==='finished' || draft.pagesRead!=='')
+      ? draft.status==='finished' ? totalPages.value : readCount.value : null,rating:Number(draft.rating)||null}
   if (props.kind==='exercise') {
     const calories=draft.calories===''?null:Number(draft.calories)
     if (calories!==null && (!Number.isInteger(calories)||calories<0||calories>2147483647)) throw new Error('请输入非负整数千卡。')
@@ -126,18 +178,20 @@ function entryPayload() {
   }
   if (props.kind==='movie') {
     const actors=[...new Set(draft.actors.split(/[,，、]/).map(value=>value.trim()).filter(Boolean))]
-    return { director:draft.director.trim(), actors, ...(wanted.value ? { plan_date:draft.date||null } : { rating:draft.rating||undefined,rewatch:draft.rewatch }) }
+    return { director:draft.director.trim(), actors, ...(wanted.value ? { plan_date:draft.date||null }
+      : { rating:Number(draft.rating)||null,rewatch:draft.rewatch || Number(draft.metadata.rewatch_count)>1 }) }
   }
-  return { companions:draft.companions.trim(),itinerary:draft.itinerary.trim(),expenses:cleanExpenses(draft.expenses),
+  return { companions:draft.companions.trim(),return_unknown:draft.returnUnknown,itinerary:draft.itinerary.trim(),expenses:cleanExpenses(draft.expenses),
     ...(payload.budget!=null?{budget:payload.budget}:{}), ...(payload.hotel?{hotel:payload.hotel}:{}),
     ...(Array.isArray(payload.foreign_expenses)?{foreign_expenses:payload.foreign_expenses}:{}),
     ...(planned.value ? {packing_list:draft.packing.filter(row=>row.name.trim()).map(row=>({name:row.name.trim(),checked:row.checked}))} : {}) }
 }
 
 function exerciseDuration() {
-  const seconds = minutesToSeconds(draft.durationMinutes)
+  const minutes = minutesFromClock.value ?? draft.durationMinutes
+  const seconds = minutesToSeconds(minutes)
   const minimum = original?.duration_sec === 0 ? 0 : 1
-  if (draft.durationMinutes === '' || !Number.isInteger(seconds) || seconds < minimum || seconds > 2147483647) {
+  if (minutes === '' || !Number.isInteger(seconds) || seconds < minimum || seconds > 2147483647) {
     throw new Error('请输入有效的运动时长，最短 1 秒。')
   }
   return seconds
@@ -161,8 +215,9 @@ async function submit() {
     return photos
   }
   try {
-    if ((!draft.date&&!wanted.value) || (props.kind==='trip'&&!planned.value&&!draft.end) || (draft.status==='finished'&&!draft.end)) throw new Error('请选择有效日期。')
-    if (draft.end && draft.date && draft.end<draft.date) throw new Error('结束日期不能早于开始日期。')
+    const end = planned.value || draft.returnUnknown ? null : draft.end || null
+    if ((!draft.date&&!wanted.value) || (props.kind==='trip'&&!planned.value&&!end&&!draft.returnUnknown) || (draft.status==='finished'&&!end)) throw new Error('请选择有效日期。')
+    if (end && draft.date && end<draft.date) throw new Error('结束日期不能早于开始日期。')
     const date=draft.date||localDate()
     const entry = {
       ...(recordId ? { id: recordId } : {}),
@@ -170,13 +225,14 @@ async function submit() {
       expectedUpdatedAt: original?.updated_at,
       title,
       record_date: date,
-      end_date: planned.value ? null : draft.end || null,
+      end_date: end,
       notes: planned.value ? '' : draft.notes.trim(),
       tags: [...new Set(draft.tags.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean))],
       status: draft.status,
       ...(props.kind === 'exercise' ? { duration_sec: exerciseDuration() } : {}),
-      payload: { ...entryPayload(), calendar_date: dateFields(date, draft.date ? draft.calendar : null),
-        end_calendar_date: draft.end ? dateFields(draft.end, draft.endCalendar) : null },
+      payload: { ...payload, ...cleanMetadata(props.kind,draft.metadata), ...entryPayload(),
+        calendar_date: dateFields(date, draft.date ? draft.calendar : null),
+        end_calendar_date: end ? dateFields(end, draft.endCalendar) : null },
     }
     if (photosEnabled) {
       const artwork=stage(artworkUploader.value)
@@ -200,61 +256,86 @@ async function submit() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="record-dialog panel" aria-labelledby="record-editor-title" @cancel.prevent="close">
-    <form class="record-form" @submit.prevent="submit">
-      <header class="record-dialog-header">
-        <h2 id="record-editor-title">{{ entry ? '编辑' : '新增' }}{{ item.label }}记录</h2>
-        <button type="button" class="btn btn-quiet record-dialog-close" aria-label="关闭编辑窗口" :disabled="saving || closing || photosBusy" @click="close">
-          <X :size="19" aria-hidden="true" />
-        </button>
-      </header>
-
-      <div class="form-grid grid sm:grid-cols-2">
-        <label class="record-label">
-          {{ item.titleLabel }}
-          <input ref="titleInput" v-model="draft.title" class="field" required maxlength="300" :placeholder="item.titlePlaceholder" />
-        </label>
+  <EditSheet ref="dialog" :title="(entry ? '编辑' : '新增') + item.label + '记录'" :caption="item.name" :icon="item.icon"
+    :locked="saving || closing || photosBusy" @close="close" @submit="submit">
+      <div class="edit-sheet-section edit-sheet-grid">
+        <div class="record-label full-width">
+          <label :for="titleId">{{ item.titleLabel }}</label>
+          <span class="record-title-field">
+            <input :id="titleId" ref="titleInput" v-model="draft.title" class="field" required maxlength="300" :placeholder="item.titlePlaceholder" />
+            <button v-if="hasArtwork" type="button" class="btn btn-quiet" :disabled="!draft.title.trim() || finding" @click="lookupTitle">
+              <Search :size="15" aria-hidden="true" />{{ kind==='book' ? '搜索书名' : '搜索影片' }}
+            </button>
+          </span>
+        </div>
+        <div v-if="titleMatches" class="full-width title-lookup">
+          <p class="muted">{{ titleMatches.length ? '选择已有记录，带入资料' : '档案里暂无匹配记录' }}</p>
+          <button v-for="row in titleMatches" :key="row.id" class="btn btn-quiet" type="button" :disabled="finding"
+            @click="fillFromRecord(row)">{{ row.title }}</button>
+        </div>
+        <p v-if="lookupError" role="alert" class="full-width status-error">{{ lookupError }}</p>
+        <fieldset v-if="kind==='exercise'" class="full-width rating-field">
+          <legend>常用运动</legend>
+          <div class="edit-choice-row">
+            <button v-for="name in exerciseTypes" :key="name" type="button" class="edit-choice"
+              :aria-pressed="draft.title===name" @click="draft.title=name">{{ name }}</button>
+          </div>
+        </fieldset>
+        <fieldset v-if="statusOptions" class="full-width rating-field">
+          <legend>状态</legend>
+          <div class="edit-choice-row">
+            <button v-for="(label,value) in statusOptions" :key="value" type="button" class="edit-choice"
+              :aria-pressed="draft.status === value" @click="changeStatus(value)">{{ label }}</button>
+          </div>
+        </fieldset>
         <label v-if="kind === 'book'" class="record-label">
           作者
           <input v-model="draft.author" class="field" maxlength="160" />
         </label>
-        <label v-if="kind === 'movie'" class="record-label">
+        <label v-if="kind === 'book'" class="record-label">
+          译者（选填）
+          <input v-model="draft.translator" class="field" maxlength="160" />
+        </label>
+        <label v-if="kind === 'movie'" class="record-label full-width">
           导演
           <input v-model="draft.director" class="field" maxlength="160" />
         </label>
-        <label v-if="kind === 'movie'" class="record-label">演员
-          <input v-model="draft.actors" class="field" maxlength="600" placeholder="用顿号分隔" />
-        </label>
-        <template v-if="kind==='book'">
-          <label class="record-label">译者<input v-model="draft.translator" class="field" maxlength="160" /></label>
-          <label class="record-label">出版社<input v-model="draft.publisher" class="field" maxlength="160" /></label>
-        </template>
-        <label v-if="kind === 'trip'" class="record-label">
+        <label v-if="kind === 'trip'" class="record-label full-width">
           同行人
           <input v-model="draft.companions" class="field" maxlength="300" />
         </label>
 
-        <label v-if="statusOptions" class="record-label">状态
-          <select v-model="draft.status" class="field" @change="changeStatus">
-            <option v-for="(label,value) in statusOptions" :key="value" :value="value">{{ label }}</option>
-          </select>
-        </label>
         <DatePickerWithCalendar v-model="draft.date" v-model:details="draft.calendar"
-          :label="wanted ? '计划日期（选填）' : planned ? '计划出发日期' : item.dateLabel" :required="!wanted" />
-        <DatePickerWithCalendar v-if="kind === 'book' || (kind === 'trip' && !planned)" v-model="draft.end" v-model:details="draft.endCalendar"
-          :label="kind === 'book' ? '读完日期' : '返程日期'" :min="draft.date || undefined" :required="kind === 'trip' || draft.status==='finished'" />
+          class="full-width" :label="wanted ? '计划日期（选填）' : planned ? '计划出发日期' : item.dateLabel" :required="!wanted" />
+        <DatePickerWithCalendar v-if="kind === 'book' || (kind === 'trip' && !planned && !draft.returnUnknown)" class="full-width"
+          v-model="draft.end" v-model:details="draft.endCalendar" :label="kind === 'book' ? '读完日期' : '返程日期'"
+          :min="draft.date || undefined" :required="kind === 'trip' || draft.status==='finished'" />
+        <label v-if="kind==='trip' && !planned" class="full-width inline-flex items-center gap-2"><input v-model="draft.returnUnknown" type="checkbox" /> 返程日期未定</label>
 
         <template v-if="kind === 'book'">
-          <label class="record-label">
-            阅读进度（%）
-            <input v-model.number="draft.progress" class="field" type="number" min="0" max="100" step="1" required :readonly="draft.status === 'finished'" />
+          <label class="record-label">总页数
+            <input v-model.number="draft.metadata.total_pages" class="field" type="number" inputmode="numeric" min="1" max="100000" />
+          </label>
+          <label v-if="totalPages" class="record-label">已读页数
+            <input :value="draft.status==='finished' ? totalPages : draft.pagesRead" @input="draft.pagesRead=$event.target.value"
+              class="field" type="number" inputmode="numeric" min="0" :max="totalPages" :readonly="draft.status==='finished'" />
+          </label>
+          <label class="record-label full-width">
+            <span class="flex justify-between tabular-nums">阅读进度（%）<output>{{ readingProgress }}%</output></span>
+            <input :value="readingProgress" aria-label="阅读进度（%）" type="range" min="0" max="100"
+              :disabled="draft.status==='finished'"
+              @input="draft.progress=Number($event.target.value); if(totalPages) draft.pagesRead=Math.round(totalPages*draft.progress/100)" />
           </label>
         </template>
 
         <template v-if="kind === 'exercise'">
+          <label class="record-label">开始时间<input v-model="draft.metadata.start_time" class="field" type="time" /></label>
+          <label class="record-label">结束时间<input v-model="draft.metadata.end_time" class="field" type="time" /></label>
+          <div class="edit-sheet-grid exercise-fields full-width">
           <label class="record-label">
             时长（分）
-            <input v-model.number="draft.durationMinutes" class="field tabular-nums" type="number" min="0" step="any" required />
+            <input :value="minutesFromClock ?? draft.durationMinutes" @input="draft.durationMinutes=$event.target.value"
+              class="field tabular-nums" type="number" min="0" step="any" required :readonly="minutesFromClock!=null" />
           </label>
           <label class="record-label">
             距离（公里）
@@ -264,6 +345,8 @@ async function submit() {
             热量消耗（千卡）
             <input v-model.number="draft.calories" class="field" type="number" min="0" step="1" />
           </label>
+          </div>
+          <p v-if="movePace" class="muted full-width tabular-nums">配速 {{ movePace }}</p>
         </template>
 
         <label v-if="kind === 'movie' && !wanted" class="rewatch-label">
@@ -271,26 +354,32 @@ async function submit() {
           标记为二刷
         </label>
 
-        <fieldset v-if="kind === 'book' || (kind === 'movie' && !wanted)" class="rating-field">
+        <fieldset v-if="kind === 'book' || (kind === 'movie' && !wanted)" class="rating-field full-width">
           <legend>评分</legend>
           <div class="stars">
             <button v-for="rating in 5" :key="rating" type="button" class="star-button"
               :class="{ filled: rating <= draft.rating }" :aria-pressed="rating === draft.rating"
               :aria-label="`${rating} 星`" @click="draft.rating = draft.rating === rating ? 0 : rating">
-              <Star :size="22" aria-hidden="true" />
+              <StarHalf v-if="draft.rating===rating-.5" :size="22" class="half-star" aria-hidden="true" />
+              <Star v-else :size="22" aria-hidden="true" />
             </button>
+          </div>
+          <div class="rating-range">
+            <input v-model.number="draft.rating" type="range" min="0" max="5" step=".5" aria-label="微调评分" />
+            <button type="button" class="text-button" @click="draft.rating=0">{{ draft.rating ? draft.rating+' 星 · 清除' : '不打分' }}</button>
           </div>
         </fieldset>
 
-        <template v-if="kind === 'trip'">
-          <label class="record-label full-width">
+      </div>
+
+      <div class="edit-sheet-section">
+          <label v-if="kind==='trip'" class="record-label">
             {{ planned ? '期待简述' : '行程简述' }}
             <textarea v-model="draft.itinerary" class="field" rows="3" maxlength="6000"></textarea>
           </label>
-        </template>
 
         <label v-if="!planned" class="record-label full-width">
-          {{ wanted ? '备注' : item.notesLabel }}
+          {{ wanted ? '期待点' : item.notesLabel }}
           <textarea v-model="draft.notes" class="field" rows="4" maxlength="10000"></textarea>
         </label>
         <label v-if="!wanted && !planned" class="record-label full-width">
@@ -300,7 +389,7 @@ async function submit() {
       </div>
 
       <p v-if="stateNotice" role="status" class="muted">{{ stateNotice }}</p>
-      <fieldset v-if="kind==='trip'" class="grid gap-2">
+      <fieldset v-if="kind==='trip'" class="edit-sheet-section">
         <legend>{{ planned ? '分项预算' : '分项花费' }}</legend>
         <div v-for="(row,index) in draft.expenses" :key="index" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <select v-model="row.category" class="field" aria-label="花费类别">
@@ -315,7 +404,7 @@ async function submit() {
           <span class="tabular-nums">合计 ¥{{ travelTotal(draft.expenses).toFixed(2) }}</span>
         </div>
       </fieldset>
-      <fieldset v-if="planned" class="grid gap-2">
+      <fieldset v-if="planned" class="edit-sheet-section">
         <legend>准备物品清单</legend>
         <div v-for="(row,index) in draft.packing" :key="index" class="flex flex-wrap items-center gap-2">
           <label class="inline-flex items-center gap-1 min-h-11"><input v-model="row.checked" type="checkbox" /> 已准备</label>
@@ -324,21 +413,39 @@ async function submit() {
         </div>
         <button type="button" class="btn btn-quiet justify-self-start" @click="draft.packing.push({name:'',checked:false})">添加物品</button>
       </fieldset>
-      <PhotoUploader v-if="hasArtwork" ref="artworkUploader" :kind="kind" :record-id="recordId" :images="initialArtwork"
-        artwork :heading="kind==='book'?'封面图片':'海报图片'" :limit="1" :disabled="saving || closing" @busy="artworkBusy = $event" />
-      <PhotoUploader v-if="hasGallery" v-show="!wanted && !planned" ref="photoUploader" :kind="kind" :record-id="recordId" :images="initialPhotos"
-        :limit="galleryLimits[kind]" :disabled="saving || closing" @busy="galleryBusy = $event" />
+      <details class="edit-extra">
+        <summary>更多信息 <ChevronDown :size="15" aria-hidden="true" /></summary>
+        <div class="edit-sheet-grid">
+          <label v-if="kind==='book'" class="record-label full-width">出版社<input v-model="draft.publisher" class="field" maxlength="160" /></label>
+          <label v-if="kind==='movie'" class="record-label full-width">演员
+            <input v-model="draft.actors" class="field" maxlength="600" placeholder="用顿号分隔" />
+          </label>
+          <label v-for="field in extraFields" :key="field.key" class="record-label" :class="{ 'full-width':field.wide }">
+            {{ field.label }}
+            <select v-if="field.options" v-model="draft.metadata[field.key]" class="field">
+              <option value="">未填写</option><option v-for="option in field.options" :key="option">{{ option }}</option>
+            </select>
+            <textarea v-else-if="field.type==='textarea'" v-model="draft.metadata[field.key]" class="field" rows="3" :maxlength="field.limit" />
+            <input v-else v-model="draft.metadata[field.key]" class="field" :type="field.type || 'text'" :maxlength="field.limit"
+              :min="field.min" :max="field.max" :step="field.step" />
+          </label>
+        </div>
+      </details>
+      <fieldset v-if="photosEnabled" class="edit-sheet-section record-attachments">
+        <legend>图片</legend>
+        <PhotoUploader v-if="hasArtwork" ref="artworkUploader" :kind="kind" :record-id="recordId" :images="initialArtwork"
+          artwork :heading="kind==='book'?'封面':'海报'" :limit="1" :disabled="saving || closing" @busy="artworkBusy = $event" />
+        <PhotoUploader v-if="hasGallery" v-show="!wanted && !planned" ref="photoUploader" :kind="kind" :record-id="recordId" :images="initialPhotos"
+          :limit="galleryLimits[kind]" :disabled="saving || closing" @busy="galleryBusy = $event" />
+      </fieldset>
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
-      <footer class="record-dialog-actions">
-        <button type="button" class="btn btn-quiet" :disabled="saving || closing || photosBusy" @click="close">取消</button>
+      <template #actions>
         <button type="submit" class="btn btn-primary" :disabled="saving || closing || photosBusy">{{ saving ? '正在保存…' : '保存记录' }}</button>
-      </footer>
-    </form>
-  </dialog>
+      </template>
+  </EditSheet>
 </template>
 
 <style scoped>
-.form-grid { gap: 0.85rem 1rem; }
 .record-label {
   display: grid;
   gap: 0.38rem;
@@ -354,6 +461,17 @@ async function submit() {
 }
 .record-label textarea { resize: vertical; }
 .full-width { grid-column: 1 / -1; }
+.record-title-field { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+.record-title-field .btn { min-height:44px; padding-inline:8px; white-space:nowrap; }
+.title-lookup { display:flex; flex-wrap:wrap; gap:6px; }
+.title-lookup p { width:100%; }
+.title-lookup button { max-width:100%; overflow-wrap:anywhere; }
+.edit-sheet-grid.exercise-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.rating-range { display:flex; align-items:center; gap:8px; }
+.rating-range input { min-width:0; flex:1; }
+.rating-range button { min-height:40px; white-space:nowrap; }
+.half-star { color:var(--gold-ink); fill:currentColor; }
+.record-attachments :deep(.photo-uploader) { border:0; padding:0; }
 .rewatch-label {
   display: flex;
   align-items: center;
@@ -371,10 +489,10 @@ async function submit() {
   font-size: 0.86rem;
   font-weight: 600;
 }
-.stars { display: flex; flex-wrap: wrap; gap: 0.15rem; }
+.stars { display:flex; gap:4px; }
 .star-button {
-  min-width: 2rem;
-  min-height: 2rem;
+  min-width:40px;
+  min-height:44px;
   display: grid;
   place-items: center;
   padding: 0.25rem;

@@ -10,6 +10,8 @@ import WishEditor from '../components/wishlist/WishEditor.vue'
 import WishPhotos from '../components/wishlist/WishPhotos.vue'
 import WishRandom from '../components/wishlist/WishRandom.vue'
 import WishTimeline from '../components/wishlist/WishTimeline.vue'
+import RecordDetailSection from '../components/records/RecordDetailSection.vue'
+import { recordTarget } from '../lib/recordSearch.js'
 import { subscribeEntries } from '../repository/index.ts'
 import { localDate } from '../lib/dates.js'
 import { WISH_PAGE_SIZE, coverImages, wishCategories, wishGroup, wishGroups, wishPriorities, wishTime } from '../lib/wishlist.js'
@@ -20,7 +22,8 @@ const router = useRouter()
 const route = useRoute()
 const today = ref(localDate())
 const category = ref('')
-const opened = reactive({ upcoming: true, past: true, someday: false, fulfilled: false, archived: false })
+const opened = reactive({ upcoming:false, past:false, someday:false, fulfilled:false, archived:false })
+let chooseFirst = true
 const pages = reactive(Object.fromEntries(Object.keys(wishGroups).map(key => [key, 1])))
 const data = ref(null)
 const loading = ref(true)
@@ -44,10 +47,11 @@ let unsubscribe
 
 const stats = computed(() => data.value?.stats)
 const currentCount = computed(() => category.value ? stats.value?.categories[category.value] : stats.value?.total)
-const completion = computed(() => stats.value?.total ? stats.value.fulfilled / stats.value.total * 100 : 0)
 const groups = computed(() => Object.entries(wishGroups).map(([key, label]) => ({ key, label,
   ...data.value?.groups[key], total: data.value?.groups[key]?.total ?? 0, rows: data.value?.groups[key]?.rows ?? [],
-})))
+})).filter(group=>group.total))
+const pendingCount = computed(()=>groups.value.filter(group=>['upcoming','past','someday'].includes(group.key)).reduce((sum,group)=>sum+group.total,0))
+const wishDetails = computed(()=>detail.value?.local_details ?? {})
 
 async function loadWishPage(group,number) {
   const next = await fetchWishlist({today:today.value,category:category.value,pages:{[group]:number}})
@@ -63,6 +67,11 @@ async function refresh(background = false) {
     const activePages = Object.fromEntries(Object.entries(pages).filter(([key]) => opened[key]))
     const next = await fetchWishlist({ today: today.value, category: category.value, pages: activePages })
     if (version !== listVersion) return
+    if (chooseFirst) {
+      chooseFirst = false
+      const first = Object.keys(wishGroups).find(key=>next.groups[key]?.total)
+      if (first && !opened[first]) { openGroup(first); return refresh(background) }
+    }
     const changedPage = Object.keys(activePages).filter(key =>
       pages[key] > Math.max(1, Math.ceil((next.groups[key]?.total ?? 0) / WISH_PAGE_SIZE)))
     if (changedPage.length) {
@@ -133,13 +142,18 @@ onBeforeUnmount(() => {
 function chooseCategory(value) {
   if (value === category.value) return
   category.value = value
+  openGroup(null)
+  chooseFirst = true
   for (const key of Object.keys(pages)) pages[key] = 1
   void refresh()
 }
 
 function toggleGroup(key) {
-  opened[key] = !opened[key]
+  openGroup(opened[key] ? null : key)
   if (opened[key]) void refresh(true)
+}
+function openGroup(active) {
+  for (const key of Object.keys(opened)) opened[key]=key===active
 }
 
 function changePage(key, page) {
@@ -208,13 +222,13 @@ async function saved(row) {
   if (mode === 'wish') {
     const key = wishGroup(row, today.value)
     if (category.value && category.value !== row.category) chooseCategory(row.category)
-    opened[key] = true
+    openGroup(key)
     pages[key] = 1
     notice.value = wish ? '愿望已更新。' : '新愿望已放入星愿罐。'
   } else if (mode === 'fulfill') {
     leaving.value = wish.id
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) await new Promise(resolve => setTimeout(resolve, 170))
-    opened.fulfilled = true
+    openGroup('fulfilled')
     pages.fulfilled = 1
     notice.value = '这条愿望已实现。'
   } else notice.value = mode === 'edit' ? '感受已更新。' : '已记下这份感受。'
@@ -230,9 +244,8 @@ function afterDraw(message) {
 </script>
 
 <template>
-  <section v-if="!selection" class="wish-page" aria-labelledby="wishlist-heading">
-    <PageHeader class="wish-page-header" :eyebrow-icon="Sparkles" eyebrow-text="愿望清单"
-      title="星愿罐" title-id="wishlist-heading" subtitle="把想做的事，先放进罐子里，慢慢实现。">
+  <section v-if="!selection" class="wish-page compact-page" aria-labelledby="wishlist-heading">
+    <PageHeader compact title="星愿罐" title-id="wishlist-heading" :mark="Sparkles">
       <template #actions>
         <button type="button" class="btn btn-primary wish-touch" @click="editor = { mode: 'wish' }">
           <Plus :size="18" aria-hidden="true" /> 新增愿望
@@ -240,22 +253,20 @@ function afterDraw(message) {
       </template>
     </PageHeader>
 
-    <div class="panel wish-overview overflow-hidden">
-      <div class="wish-progress">
-        <div class="wish-progress-caption tabular-nums">
-          <span class="wish-progress-total"><Sparkles :size="16" aria-hidden="true" /> 累计 {{ stats?.total ?? '—' }} 个</span>
-          <span>已实现 {{ stats?.fulfilled ?? '—' }} 个</span>
-        </div>
-        <progress class="wish-progress-meter" aria-label="愿望实现进度" :value="completion" max="100"></progress>
-      </div>
+    <div class="wish-overview">
+      <dl class="wish-summary-grid tabular-nums" aria-label="愿望统计">
+        <div><dt>待实现</dt><dd>{{ data ? pendingCount : '—' }}</dd></div>
+        <div><dt>已实现</dt><dd>{{ stats?.fulfilled ?? '—' }}</dd></div>
+        <div><dt>累计</dt><dd>{{ stats?.total ?? '—' }}</dd></div>
+      </dl>
       <WishRandom :stats="stats" @changed="afterDraw" />
     </div>
 
-    <div class="wish-category-tabs tabular-nums" aria-label="愿望分类">
-      <button type="button" class="btn wish-touch" :class="!category ? 'btn-primary' : 'btn-quiet'"
+    <div class="pill-row tabular-nums" aria-label="愿望分类">
+      <button type="button" class="pill"
         :aria-pressed="!category" @click="chooseCategory('')">全部 {{ stats?.total ?? 0 }}</button>
-      <button v-for="name in wishCategories" :key="name" type="button" class="btn wish-touch"
-        :class="category === name ? 'btn-primary' : 'btn-quiet'" :aria-pressed="category === name"
+      <button v-for="name in wishCategories" :key="name" type="button" class="pill"
+        :aria-pressed="category === name"
         @click="chooseCategory(name)">{{ name }} {{ stats?.categories[name] ?? 0 }}</button>
     </div>
 
@@ -277,8 +288,7 @@ function afterDraw(message) {
           </button>
         </h2>
         <div v-if="opened[group.key]" :id="`wish-group-${group.key}`" class="grid gap-3">
-          <p v-if="!group.total" class="wish-empty muted">暂无愿望。</p>
-          <PagedFeed v-else list-class="grid grid-cols-1 gap-3 md:grid-cols-2" :first="group.rows" :total="group.total" :load-page="number => loadWishPage(group.key,number)">
+          <PagedFeed list-class="grid grid-cols-1 gap-3 md:grid-cols-2" :first="group.rows" :total="group.total" :load-page="number => loadWishPage(group.key,number)">
             <template #default="{ row: wish }">
               <WishCard :wish="wish" :today="today" :busy="busy || leaving === wish.id"
                 :class="{ 'wish-leaving': leaving === wish.id }" @view="viewWish" @action="act" />
@@ -289,20 +299,43 @@ function afterDraw(message) {
     </template>
   </section>
 
-  <section v-else class="wish-page" aria-labelledby="wish-detail-heading">
-    <PageHeader :eyebrow-icon="Sparkles" eyebrow-text="星愿罐" :title="detail?.title ?? '愿望详情'" title-id="wish-detail-heading"
-      show-back back-label="星愿罐" back-to="/wishlist" />
+  <section v-else class="wish-page compact-page compact-detail" aria-labelledby="wish-detail-heading">
+    <PageHeader compact :title="detail?.title ?? '愿望详情'" title-id="wish-detail-heading">
+      <template v-if="detail" #actions><WishActions :wish="detail" :busy="busy" detail @action="act" /></template>
+    </PageHeader>
     <p v-if="detailLoading" class="muted" role="status">正在读取愿望详情…</p>
     <p v-else-if="detailError" class="status-error" role="alert">{{ detailError }}</p>
     <template v-else-if="detail">
-      <div class="flex flex-wrap gap-2 items-center">
-        <span class="wish-category">{{ detail.category }}</span>
-        <span class="muted tabular-nums">{{ wishTime(detail, today) }}</span>
-        <span class="muted">优先级 · {{ wishPriorities[detail.priority] }}</span>
+      <div class="panel wish-detail-overview">
+        <WishPhotos :photos="coverImages(detail)" cover full class="[--record-artwork-width:72px]" />
+        <div class="grid gap-2 justify-items-start">
+          <span class="wish-category">{{ detail.category }}</span>
+          <span class="muted tabular-nums">{{ wishTime(detail, today) }}</span>
+          <span class="muted">优先级 · {{ wishPriorities[detail.priority] }}</span>
+        </div>
       </div>
-      <WishPhotos :photos="coverImages(detail)" cover full class="[--record-artwork-width:min(100%,12rem)]" />
-      <p v-if="detail.description" class="wish-prose">{{ detail.description }}</p>
-      <WishActions :wish="detail" :busy="busy" @action="act" />
+      <div class="panel wish-detail-notes" v-if="detail.description || wishDetails.steps?.length || wishDetails.related?.length || wishDetails.tags">
+        <RecordDetailSection v-if="detail.description" title="为什么想"><p class="wish-prose">{{ detail.description }}</p></RecordDetailSection>
+        <RecordDetailSection v-if="wishDetails.steps?.length" title="实现路径">
+          <p class="muted tabular-nums">{{ wishDetails.steps.filter(step=>step.done).length }} / {{ wishDetails.steps.length }} 已完成</p>
+          <ul class="grid gap-2">
+            <li v-for="(step,index) in wishDetails.steps" :key="index"><span aria-hidden="true">{{ step.done?'✓':'○' }}</span> {{ step.name }}</li>
+          </ul>
+        </RecordDetailSection>
+        <RecordDetailSection v-if="wishDetails.related?.length" title="为此留下的记录">
+          <div class="pill-row"><RouterLink v-for="row in wishDetails.related" :key="row.id" class="pill" :to="recordTarget(row)">{{ row.title }}</RouterLink></div>
+        </RecordDetailSection>
+        <RecordDetailSection v-if="wishDetails.tags" title="标签">
+          <div class="flex flex-wrap gap-2"><span v-for="tag in wishDetails.tags.split('、')" :key="tag" class="tag">{{ tag }}</span></div>
+        </RecordDetailSection>
+      </div>
+      <footer class="detail-edit-bar">
+        <div class="wish-detail-actions">
+          <button class="btn" :class="detail.status==='pending'&&!detail.is_archived?'btn-quiet':'btn-primary'" type="button" :disabled="busy"
+            @click="act('edit',detail)">编辑愿望</button>
+          <button v-if="detail.status==='pending'&&!detail.is_archived" class="btn btn-primary" type="button" :disabled="busy" @click="act('fulfill',detail)">标记实现</button>
+        </div>
+      </footer>
       <WishTimeline :rows="journal.rows" :total="journal.total" :load-page="number => fetchWishLogs(detail.id, number)" :busy="busy"
         @edit="editor = { mode: 'edit', wish: detail, log: $event }" @remove="askDelete(detail, $event)" />
     </template>
@@ -321,3 +354,16 @@ function afterDraw(message) {
   </dialog>
   <WishEditor v-if="editor" v-bind="editor" @close="editor = null" @saved="saved" />
 </template>
+
+<style scoped>
+.wish-summary-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-block:1px solid var(--line); padding:10px 0; }
+.wish-summary-grid div { display:flex; flex-direction:column-reverse; align-items:center; color:var(--muted); white-space:nowrap; }
+.wish-summary-grid div+div { border-inline-start:1px solid var(--line); }
+.wish-summary-grid dd { font-size:20px; font-weight:650; color:var(--heading); }
+.wish-summary-grid dt { font-size:12px; }
+.wish-detail-overview { display:flex; align-items:center; gap:14px; padding:16px; }
+.wish-detail-notes { display:grid; gap:14px; padding:16px; }
+.wish-detail-notes :deep(section:first-child) { border-top:0; padding-top:0; }
+.wish-detail-actions { display:flex; gap:10px; width:min(100%,46rem); margin-inline:auto; }
+.wish-detail-actions .btn { flex:1; min-width:0; }
+</style>

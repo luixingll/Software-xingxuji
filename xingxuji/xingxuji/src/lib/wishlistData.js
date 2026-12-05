@@ -77,7 +77,8 @@ export async function saveWish(id, draft, photos, create) {
   if (!previous && !create) throw new Error('找不到这条愿望。')
 
   const saved = { id, status: 'pending', fulfilled_at: null, fulfilled_note: '', is_archived: false,
-    created_at: new Date().toISOString(), ...previous, ...fields, updated_at: new Date().toISOString() }
+    created_at: new Date().toISOString(), ...previous, ...fields,
+    ...(draft.local_details ? { local_details:draft.local_details } : {}), updated_at: new Date().toISOString() }
   data.wishes = previous ? data.wishes.map(wish => wish.id === id ? saved : wish) : [...data.wishes, saved]
   await localSave(data,{id,expected:draft.expectedUpdatedAt})
   await discardRemoved('wish-cover', id, coverImages(previous), coverImages(saved)).catch(() => {})

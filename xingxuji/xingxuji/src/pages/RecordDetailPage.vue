@@ -10,8 +10,8 @@ import RecordDateFilter from '../components/records/RecordDateFilter.vue'
 import PageHeader from '../components/PageHeader.vue'
 import RecordCard from '../components/records/RecordCard.vue'
 import RecordEditor from '../components/records/RecordEditor.vue'
-import RecordStatusIcon from '../components/records/RecordStatusIcon.vue'
-import { recordKinds, recordSectionTitle } from '../components/records/recordKinds.js'
+import RecordStatCard from '../components/records/RecordStatCard.vue'
+import { recordKinds } from '../components/records/recordKinds.js'
 import { RECORD_PAGE_SIZE, deleteEntry, listEntries, recordModuleOverview, readEntry, setArchived, subscribeEntries } from '../repository/index.ts'
 import { localDate } from '../lib/dates.js'
 import { recordStatuses, wanxiangRange } from '../lib/wanxiang.js'
@@ -43,7 +43,6 @@ const today = ref(localDate())
 const period = ref('month')
 const month = ref('')
 const range = computed(() => wanxiangRange(period.value,month.value,today.value))
-const showingList = computed(() => detailId.value || !statuses.value || state.value)
 const rows = shallowRef([])
 const total = ref(0)
 const lastPage = computed(() => Math.max(1, Math.ceil(total.value / RECORD_PAGE_SIZE)))
@@ -58,6 +57,10 @@ const mutating = ref(false)
 const summaryLoading = ref(false)
 const summaryError = ref('')
 const summary = ref(null)
+const statusMetrics = computed(() => Object.entries(statuses.value ?? {}).map(([key,label])=>({
+  key,label,value:summary.value?.counts?.[key] ?? 0,
+  icon:statusIcons[kind.value][key][0],unit:kind.value==='book'?'本':kind.value==='movie'?'部':'次',
+})))
 let listVersion = 0
 let summaryVersion = 0
 let stopSubscription
@@ -87,7 +90,7 @@ const loadNext = number => listEntries({kind:kind.value,archive:archive.value,st
 
 async function loadRows({ background = false } = {}) {
   const version = ++listVersion
-  if (!definition.value || !showingList.value) return
+  if (!definition.value) return
   if (!background) loading.value = true
   pageError.value = ''
   try {
@@ -227,56 +230,41 @@ async function removeRecord() {
 </script>
 
 <template>
-  <section v-if="definition" :class="['record-theme', `record-theme-${kind}`]" aria-labelledby="record-page-title">
-    <PageHeader :title="recordSectionTitle(kind, definition.name)" title-id="record-page-title"
-      :subtitle="detailId ? undefined : definition.description" show-back back-label="万象留痕" back-to="/wanxiang">
-      <template v-if="detailId" #back-extra>
-        <RouterLink :to="moduleRoute" class="btn btn-quiet">返回{{ definition.name }}</RouterLink>
-      </template>
-      <template v-else #actions>
-        <button type="button" class="btn btn-primary" @click="openEditor()">
-          <Plus :size="18" aria-hidden="true" /> 添加{{ definition.label }}记录
+  <section v-if="definition" class="compact-page" :class="['record-theme', `record-theme-${kind}`, {'compact-detail':detailId}]" :aria-label="definition.name">
+    <PageHeader v-if="!detailId" compact :title="definition.name" :tag="definition.label" :mark="definition.icon">
+      <template #actions>
+        <button type="button" class="btn btn-primary" :aria-label="`添加${definition.label}记录`" @click="openEditor()">
+          <Plus :size="15" aria-hidden="true" /> 添加
         </button>
       </template>
     </PageHeader>
 
-    <div v-if="!detailId" class="grid gap-3 mb-4">
-      <RecordDateFilter v-model:period="period" v-model:month="month" />
-      <label class="flex items-center gap-2 muted text-sm">
-        <span>归档状态</span>
-        <select v-model="archive" class="field">
-          <option value="active">未归档</option>
-          <option value="archived">已归档</option>
-        </select>
-      </label>
-    </div>
+    <RecordDateFilter v-if="!detailId" v-model:period="period" v-model:month="month">
+      <span class="muted text-xs shrink-0">归档</span>
+      <button v-for="[key,label] in [['active','未归档'],['archived','已归档']]" :key="key" class="pill" type="button"
+        :aria-pressed="archive===key" @click="archive=key">{{ label }}</button>
+      <template v-if="kind==='movie'||kind==='trip'">
+        <button v-for="(label,key) in statuses" :key="key" class="pill" type="button" :aria-pressed="state===key"
+          @click="chooseStatus(state===key?'':key)">{{ label }}</button>
+      </template>
+    </RecordDateFilter>
 
     <LoadState v-if="!detailId && summaryLoading" state="loading" />
     <LoadState v-else-if="!detailId && summaryError" state="error" :message="summaryError" @retry="loadSummary()" />
-    <div v-else-if="!detailId && statuses" class="grid gap-2 mb-4">
-      <button v-for="(label,key) in statuses" :key="key" type="button" class="panel record-stat-row p-4 min-h-11 text-left"
-        :aria-pressed="state===key" :class="state===key?'ring-1 ring-[var(--accent)]':''" @click="chooseStatus(key)">
-        <RecordStatusIcon :icon="statusIcons[kind][key][0]" :badge="statusIcons[kind][key][1]" />
-        <span>{{ label }} <strong class="tabular-nums">{{ summary?.counts?.[key] ?? 0 }}{{ kind==='book'?'本':kind==='movie'?'部':'次' }}</strong></span>
-      </button>
-    </div>
-    <section v-else-if="!detailId && kind==='exercise' && summary" class="record-summary panel">
-      <h2>运动统计</h2>
-      <dl class="summary-metrics tabular-nums">
-        <div v-for="{label,value,icon} in exerciseMetrics" :key="label" class="record-stat-row">
-          <dt><RecordStatusIcon :icon="icon" />{{ label }}</dt><dd>{{ value }}</dd>
-        </div>
-      </dl>
-      <ChartPanel v-if="summary.count" type="bar" :labels="summary.buckets.map(bucket=>bucket.label)" :seconds="summary.buckets.map(bucket=>bucket.seconds)" />
-      <p v-else class="muted">所选时间内暂无运动记录。</p>
-    </section>
+    <RecordStatCard v-else-if="!detailId && statuses" :items="statusMetrics" :variant="kind==='book'?'rows':'two'"
+      interactive :active="state" @select="chooseStatus(state===$event?'':$event)" />
+    <template v-else-if="!detailId && kind==='exercise' && summary">
+      <RecordStatCard :items="exerciseMetrics" variant="grid" />
+      <details v-if="summary.count" class="panel exercise-trend">
+        <summary>趋势</summary>
+        <ChartPanel type="bar" :labels="summary.buckets.map(bucket=>bucket.label)" :seconds="summary.buckets.map(bucket=>bucket.seconds)" />
+      </details>
+    </template>
 
-    <section v-if="showingList" class="history" :aria-labelledby="detailId ? 'record-page-title' : 'record-history-title'" :aria-busy="loading">
+    <section class="history min-w-0" :aria-labelledby="detailId ? undefined : 'record-history-title'" :aria-busy="loading">
       <header v-if="!detailId" class="history-heading">
-        <div>
-          <h2 id="record-history-title">{{ statuses?.[state] || `${definition.label}记录` }}</h2>
-          <p v-if="!loading && !pageError" class="muted">共 {{ total }} 条</p>
-        </div>
+        <h2 id="record-history-title">{{ statuses?.[state] || (kind==='book'?'书目':`${definition.label}记录`) }}</h2>
+        <p v-if="!loading && !pageError" class="muted text-xs tabular-nums">共 {{ total }} {{ kind==='book'?'本':kind==='movie'?'部':'条' }}</p>
       </header>
       <p v-if="announcement" class="record-announcement" role="status">{{ announcement }}</p>
       <p v-if="mutationError && !deleting" class="status-error" role="alert">{{ mutationError }}</p>

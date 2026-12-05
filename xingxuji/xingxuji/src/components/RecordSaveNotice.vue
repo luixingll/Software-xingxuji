@@ -37,7 +37,7 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
-.save-notice { position:fixed; z-index:7; left:50%; bottom:calc(12px + var(--sx-safe-bottom)); transform:translateX(-50%);
+.save-notice { position:fixed; z-index:7; left:50%; bottom:calc(12px + var(--sx-safe-bottom) + var(--bottom-action-inset, 0px)); transform:translateX(-50%);
   width:max-content; max-width:calc(100% - 24px); display:flex; align-items:center; gap:.7rem; padding:.4rem .75rem; }
 .save-notice button { flex:none; min-height:44px; }
 </style>

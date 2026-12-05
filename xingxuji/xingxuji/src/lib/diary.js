@@ -88,13 +88,19 @@ export function diaryMarkdown(content) {
       last = null
       continue
     }
+    if (/^\s*---+\s*$/.test(line)) {
+      blocks.push({ type:'hr', lines:[] })
+      last = null
+      continue
+    }
+    const quote = line.match(/^\s*>\s?(.*)$/)
     const item = line.match(/^\s*(?:([-+*])|(\d+)\.)\s+(.*)$/)
-    const type = item ? (item[1] ? 'ul' : 'ol') : 'p'
+    const type = quote ? 'blockquote' : item ? (item[1] ? 'ul' : 'ol') : 'p'
     if (last?.type !== type) {
       last = { type, lines: [] }
       blocks.push(last)
     }
-    last.lines.push(item ? item[3] : line)
+    last.lines.push(quote ? quote[1] : item ? item[3] : line)
   }
   return blocks
 }

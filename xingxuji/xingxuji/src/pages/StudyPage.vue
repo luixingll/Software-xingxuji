@@ -5,6 +5,7 @@ import {
 } from 'lucide-vue-next'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
+import PageHeader from '../components/PageHeader.vue'
 import ChartPanel from '../components/LazyChartPanel.js'
 import RecordDateFilter from '../components/records/RecordDateFilter.vue'
 import ReminderSettings from '../components/study/ReminderSettings.vue'
@@ -149,17 +150,14 @@ onUnmounted(disconnectUpdates)
 </script>
 
 <template>
-  <div class="study-page">
-    <header class="page-heading module-heading">
-      <div>
-        <p class="section-name"><Timer :size="15" /> 自习室</p>
-        <h1>时光小屋</h1>
-        <p class="muted">开启专注，安排待办任务，回看投入的时间。</p>
-      </div>
-      <button class="btn btn-quiet" type="button" @click="timerPanel?.openPure()">
-        <Maximize2 :size="16" /> 纯净专注
-      </button>
-    </header>
+  <div class="study-page compact-page">
+    <PageHeader compact title="时光小屋" :mark="Timer">
+      <template #actions>
+        <button class="btn btn-quiet" type="button" @click="timerPanel?.openPure()">
+          <Maximize2 :size="16" /> 纯净专注
+        </button>
+      </template>
+    </PageHeader>
 
     <section class="study-grid">
       <StudyTimerPanel ref="timerPanel" :timer="timer" :notice="completionNotice" @open-feedback="reminderSettings?.open()">
@@ -259,12 +257,9 @@ onUnmounted(disconnectUpdates)
 </template>
 
 <style scoped>
-.study-page { display: grid; gap: 24px; }
-.module-heading, .card-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.module-heading { align-items: flex-end; margin: 0; }
-.module-heading h1 { margin: 0 0 8px; }
-.module-heading p, .card-heading p { margin: 0; }
-.section-name { display: flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 650; font-size: .8rem; margin-bottom: 8px !important; }
+.study-page { gap:14px; }
+.card-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+.card-heading p { margin:0; }
 .study-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .card-heading h2 { margin: 0 0 4px; font-size: 1.15rem; font-weight: 700; }
 .card-heading p { font-size: .875rem; }
@@ -326,7 +321,6 @@ label .field { min-width: 0; width: 100%; font-weight: 400; }
   .study-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 620px) {
-  .module-heading { align-items: flex-start; }
-  .module-heading .btn { white-space: nowrap; }
+  .study-page :deep(.compact-heading .btn) { white-space:nowrap; }
 }
 </style>

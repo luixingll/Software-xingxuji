@@ -13,12 +13,15 @@ defineProps({
   backLabel: String,
   backTo: [String,Object],
   sharedBack: Boolean,
+  compact: Boolean,
+  tag: String,
+  mark: [Object,Function],
 })
 const appBack = inject('xingxuji-back', null)
 </script>
 
 <template>
-  <header class="page-heading shared-page-header">
+  <header class="page-heading shared-page-header" :class="{ 'compact-heading':compact }">
     <div v-if="showBack && backTo" class="page-header-backlinks">
       <button v-if="sharedBack && appBack" class="btn btn-quiet page-header-back" type="button" @click="appBack">
         <ArrowLeft :size="16" aria-hidden="true" /> {{ backLabel }}
@@ -30,12 +33,15 @@ const appBack = inject('xingxuji-back', null)
     </div>
     <div class="page-header-main">
       <div class="page-header-copy">
-        <p v-if="eyebrowText" class="page-header-eyebrow">
-          <component :is="eyebrowIcon" v-if="eyebrowIcon" :size="16" aria-hidden="true" />
-          <span>{{ eyebrowText }}</span>
-        </p>
-        <h1 :id="titleId">{{ title }}</h1>
-        <p v-if="subtitle" class="page-header-subtitle">{{ subtitle }}</p>
+        <span v-if="mark" class="page-header-mark"><component :is="mark" :size="24" :stroke-width="1.55" aria-hidden="true" /></span>
+        <div class="page-header-text">
+          <p v-if="eyebrowText || tag" class="page-header-eyebrow">
+            <component :is="eyebrowIcon" v-if="eyebrowIcon" :size="16" aria-hidden="true" />
+            <span>{{ tag || eyebrowText }}</span>
+          </p>
+          <h1 :id="titleId">{{ title }}</h1>
+          <p v-if="subtitle" class="page-header-subtitle">{{ subtitle }}</p>
+        </div>
       </div>
       <div v-if="$slots.actions" class="page-header-actions">
         <slot name="actions" />
@@ -74,17 +80,7 @@ const appBack = inject('xingxuji-back', null)
 }
 .page-header-eyebrow > svg { flex: none; }
 .shared-page-header .page-header-subtitle { color: var(--muted); }
-@media (max-width: 960px) {
-  .shared-page-header {
-    padding-left: env(safe-area-inset-left, 0px);
-    padding-right: env(safe-area-inset-right, 0px);
-  }
-}
 @media (max-width: 580px) {
   .page-header-main { grid-template-columns: minmax(0, 1fr); }
-  .shared-page-header {
-    padding-left: calc(3px + env(safe-area-inset-left, 0px));
-    padding-right: calc(3px + env(safe-area-inset-right, 0px));
-  }
 }
 </style>

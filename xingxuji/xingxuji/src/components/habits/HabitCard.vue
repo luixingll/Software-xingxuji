@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { Archive, Bell, Check, Ellipsis, Flame, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-vue-next'
-import { localDate } from '../../lib/dates.js'
+import { localDate, parseDate, shiftDays } from '../../lib/dates.js'
 import { habitWindowState } from '../../lib/habits.js'
 import { habitFrequency } from './progress.js'
 import { checkinLabel, habitIcons, windowLabel } from './presentation.js'
@@ -38,6 +38,32 @@ const checkButton = computed(() => checkin.value
   : (isMissed.value || (scheduledWindow.value && props.selected < props.today) ? '补卡' : '打卡'))
 const archivedOn = computed(() => props.habit.archived_at ? localDate(new Date(props.habit.archived_at)) : '')
 const progress = computed(() => props.stats?.progress)
+const monthDots = computed(() => {
+  const { month, monthDates } = props.stats ?? {}
+  if (!month || !monthDates || !progress.value?.goal) return []
+  const checked = new Set(monthDates)
+  const groups = []
+  let week = []
+  for (let date = parseDate(month); localDate(date).slice(0,7) === month.slice(0,7); date = shiftDays(date,1)) {
+    const label = localDate(date)
+    if (date.getUTCDay() === 1 && week.length) { groups.push(week); week = [] }
+    if (label >= props.habit.record_date) week.push(label)
+  }
+  if (week.length) groups.push(week)
+  const regular = [], extras = []
+  for (const days of groups) {
+    if (frequency.value === 7) {
+      regular.push(...days.map(date => ({ date, checked:checked.has(date), today:date===props.today })))
+      continue
+    }
+    const goal = Math.ceil(days.length * frequency.value / 7)
+    const completed = days.filter(date => checked.has(date))
+    for (const date of completed.slice(0,goal)) regular.push({ date, checked:true, today:date===props.today })
+    for (let i=completed.length;i<goal;i++) regular.push({ date:'本周待打卡', today:i===completed.length && days.includes(props.today) })
+    for (const date of completed.slice(goal)) extras.push({ date, checked:true, extra:true, today:date===props.today })
+  }
+  return [...regular,...extras]
+})
 const showPunctuality = computed(() => Boolean(
   props.stats && (scheduledWindow.value || props.stats.punctuality?.onTime > 0 || props.stats.punctuality?.late > 0
     || progress.value?.ontimeDays > 0 || progress.value?.lateDays > 0)
@@ -129,7 +155,10 @@ function runAction(action) {
           <span>月度达成 {{ progress.percent }}%</span>
           <span>{{ progress.days }} / {{ progress.expected }} 天</span>
         </div>
-        <div class="habit-progress-track" role="img" :aria-label="`${habit.title}：月度达成 ${progress.percent}%，按时 ${progress.ontimeDays} 天，超时 ${progress.lateDays} 天`">
+        <div v-if="monthDots.length" class="habit-dots" role="img" :aria-label="`本月打卡 ${progress.days} 天，目标 ${progress.expected} 天`">
+          <span v-for="(dot,index) in monthDots" :key="index" :title="dot.date" :class="{ filled:dot.checked, today:dot.today, extra:dot.extra }"></span>
+        </div>
+        <div v-else class="habit-progress-track" role="img" :aria-label="`${habit.title}：月度达成 ${progress.percent}%，按时 ${progress.ontimeDays} 天，超时 ${progress.lateDays} 天`">
           <template v-if="bar">
             <span v-if="bar.ontime" class="bar-ontime" :style="{ width: `${bar.ontime}%` }"></span>
             <span v-if="bar.late" class="bar-late" :style="{ width: `${bar.late}%` }"></span>
@@ -147,6 +176,11 @@ function runAction(action) {
 
 <style scoped>
 .habit-item { display: grid; gap: 8px; padding: 12px 0; }
+.habit-dots { display:grid; width:min(100%,282px); grid-template-columns:repeat(auto-fill,12px); gap:8px 6px; padding:4px 1px; }
+.habit-dots span { width:12px; height:12px; border-radius:50%; border:1px solid color-mix(in srgb,var(--accent) 48%,var(--line)); }
+.habit-dots .filled { background:var(--accent); }
+.habit-dots .today { outline:1px solid var(--accent); outline-offset:2px; }
+.habit-dots .extra { background:color-mix(in srgb,var(--accent) 60%,var(--surface)); }
 .habit-item + .habit-item { border-top: 1px solid var(--line); }
 .habit-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .habit-icon { width: 34px; height: 34px; display: grid; place-items: center; flex: 0 0 auto; color: var(--accent); background: var(--accent-soft); border-radius: 8px; }

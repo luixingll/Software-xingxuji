@@ -229,6 +229,7 @@ watch(activeArchiveId, () => {
         <label class="field">新档案名称<input v-model="name" required maxlength="40" /></label>
         <button type="submit" class="btn btn-quiet" :disabled="busy">新建并切换</button>
       </form>
+      <div v-if="native"><RouterLink class="btn btn-quiet" :to="{name:'welcome',query:{guide:'1'}}">重看引导</RouterLink></div>
     </div>
     <div class="archive-tabs flex flex-wrap" role="tablist" aria-label="设置类别">
       <button v-for="[key, text] in [['backup','数据备份与恢复'],['trash','回收站'],...(native ? [['sync','云同步'],['dav','坚果云']] : [])]"

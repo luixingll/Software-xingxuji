@@ -18,5 +18,7 @@ export function cleanEssay(input) {
   if (tags.length > 30) throw new Error('随笔最多添加 30 个标签。')
   const images = normalizePhotoImages(input.images)
   if (images.length > photoLimits.essay || images.some(photo => !photo.path)) throw new Error('随笔最多上传 9 张本地照片。')
-  return { title:essayTitle(content), content, record_date:day, calendar_date:dateFields(day,input.calendar_date), tags, images }
+  const title = typeof input.title === 'string' ? input.title.trim() : ''
+  if (Array.from(title).length > 36) throw new Error('随笔标题最多 36 字。')
+  return { title:title || essayTitle(content), content, record_date:day, calendar_date:dateFields(day,input.calendar_date), tags, images }
 }

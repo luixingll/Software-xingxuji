@@ -89,7 +89,7 @@ onBeforeUnmount(() => { action++; clearTimeout(toastTimer) })
     </div>
 
     <footer class="author-footer">
-      <p>{{ versionLabel }} · 更新于 {{ author.updatedMonth }}</p>
+      <p>{{ versionLabel }} · 更新于 <time :datetime="author.updatedOn">{{ author.updatedOn }}</time></p>
       <p>{{ author.dataNote }}</p>
     </footer>
     <div class="author-toast" role="status" aria-live="polite" aria-atomic="true">

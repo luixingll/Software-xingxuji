@@ -72,7 +72,7 @@ watch(notifyOwner,()=>{webhook.value='';localPermission.value='';showFailures.va
 <template>
   <section class="notify-page grid gap-4" aria-labelledby="notify-page-heading">
     <PageHeader :eyebrow-icon="Bell" eyebrow-text="通知与提醒" title="通知与提醒" title-id="notify-page-heading"
-      subtitle="给今天的待办和习惯留一个提醒。" show-back back-label="设置" :back-to="appStore.localArchive ? '/settings' : '/profile#preferences'" />
+      subtitle="给今天的待办和习惯留一个提醒。" />
     <a v-if="failedNotices" href="#notify-history" class="panel p-3 notify-link"
       @click.prevent="showFailures=true; history?.scrollIntoView()">最近有 {{ failedNotices }} 条提醒未送达 · 点击查看</a>
     <p v-if="settings.paused && wechatAvailable" class="status-error" role="alert">微信通道异常已暂停，请检查机器人是否还在群里。</p>

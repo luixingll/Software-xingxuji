@@ -36,7 +36,14 @@ const birthday=computed(()=>{
       <span v-if="detail && contact.tags?.length" class="flex flex-wrap gap-1">
         <span v-for="tag in contact.tags" :key="tag" class="tag">{{ tag }}</span>
       </span>
-      <span v-if="detail && contact.note" class="whitespace-pre-wrap">{{ contact.note }}</span>
+      <span v-if="detail" class="grid gap-1">
+        <span v-if="contact.local_details?.metOn">认识于 {{ contact.local_details.metOn }}</span>
+        <span v-if="contact.local_details?.socialHandle">社交账号 {{ contact.local_details.socialHandle }}</span>
+        <span v-if="contact.local_details?.howMet">认识方式 {{ contact.local_details.howMet }}</span>
+        <span v-if="contact.local_details?.closeness">亲密度 {{ contact.local_details.closeness }} / 5</span>
+        <span v-if="contact.local_details?.keepInTouch" class="tag justify-self-start">常联系</span>
+        <span v-if="contact.note" class="whitespace-pre-wrap">{{ contact.note }}</span>
+      </span>
     </span>
   </div>
 </template>

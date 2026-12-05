@@ -9,7 +9,7 @@ import { appStore } from '../../stores/appStore.js'
 const props = defineProps({
   images: { type: Array, default: () => [] },
   max: { type: Number, default: 3 },
-  colsMobile: { type: Number, default: 2 },
+  colsMobile: { type: Number, default: 3 },
   colsDesktop: { type: Number, default: 3 },
   openOnHold: Boolean,
   preview: Boolean,
@@ -131,7 +131,7 @@ watch(photos, (next) => {
 
 <template>
   <div v-if="photos.length" class="photo-grid grid gap-2 w-full min-w-0 relative overflow-hidden"
-    :class="{ 'photo-preview': preview }" :style="columns" role="group" :aria-label="preview ? `${photos.length} 张照片` : '照片'">
+    :class="{ 'photo-preview preview-thumbnails': preview }" :style="columns" role="group" :aria-label="preview ? `${photos.length} 张照片` : '照片'">
     <div v-for="(image, index) in shown" :key="`${image.path || image.url}-${index}`" ref="tiles" :data-photo-index="index"
       class="photo-tile aspect-[4/3] rounded-lg overflow-hidden relative min-w-0">
       <OriginalPhoto v-if="!preview" :photo="image" :active="!viewportOnly || visibleTiles.has(String(index))" :label="image.caption || `照片 ${index + 1}`" @show="openPhoto(index,$event)" />
@@ -156,6 +156,7 @@ watch(photos, (next) => {
 
 <style scoped>
 .photo-grid { grid-template-columns: repeat(var(--photo-cols-mobile), minmax(0, 1fr)); }
+.photo-grid.photo-preview { grid-template-columns:repeat(var(--photo-cols-mobile),44px); }
 .photo-tile { background: var(--bg-elevated, var(--surface-alt)); }
 .photo-button:focus-visible { outline: 0.16rem solid var(--accent); outline-offset: -0.16rem; }
 .photo-hold { -webkit-touch-callout: none; touch-action: manipulation; }
@@ -173,5 +174,6 @@ watch(photos, (next) => {
 }
 @media (min-width: 48rem) {
   .photo-grid { grid-template-columns: repeat(var(--photo-cols-desktop), minmax(0, 1fr)); }
+  .photo-grid.photo-preview { grid-template-columns:repeat(var(--photo-cols-desktop),44px); }
 }
 </style>

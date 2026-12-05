@@ -12,6 +12,7 @@ export function wishGroup(wish, today = localDate()) {
   if (wish.is_archived) return 'archived'
   if (wish.status === 'fulfilled') return 'fulfilled'
   if (!wish.target_month) return 'someday'
+  if (wish.local_details?.targetDay) return wish.local_details.targetDay < today ? 'past' : 'upcoming'
   return wish.target_month < today.slice(0, 7) ? 'past' : 'upcoming'
 }
 
@@ -19,6 +20,10 @@ export function wishTime(wish, today = localDate()) {
   if (wish.status === 'fulfilled') return `实现于 ${localDate(new Date(wish.fulfilled_at))}`
   if (wish.status === 'abandoned') return '暂时放下'
   if (!wish.target_month) return '随缘 · 无期限'
+  if (wish.local_details?.targetDay) {
+    const days = (parseDate(wish.local_details.targetDay)-parseDate(today))/86_400_000
+    return days < 0 ? '已到期 · 慢慢来' : days === 0 ? '今天到期' : days <= 7 ? `还剩 ${days} 天` : wish.local_details.targetDay+' 到期'
+  }
   if (wish.target_month < today.slice(0, 7)) return '已到期 · 慢慢来'
   const end = parseDate(`${wish.target_month}-01`)
   end.setUTCMonth(end.getUTCMonth() + 1, 0)

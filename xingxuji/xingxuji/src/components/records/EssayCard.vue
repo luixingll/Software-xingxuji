@@ -1,68 +1,57 @@
 <script setup>
-import { ref } from 'vue'
-import { Ellipsis } from 'lucide-vue-next'
+import { Pencil } from 'lucide-vue-next'
+import { computed } from 'vue'
 import { useRecordPhotos } from './useRecordPhotos.js'
 import { displayDate } from '../../utils/chinadate.js'
 import PhotoGrid from './PhotoGrid.vue'
+import RecordActions from './RecordActions.vue'
+import JournalText from '../JournalText.vue'
+import { essayTitle } from '../../lib/essay.js'
+import { diaryWeekday, diaryWordCount } from '../../lib/diary.js'
 const props=defineProps({row:{type:Object,required:true},detail:Boolean,trash:Boolean,busy:Boolean})
-const emit=defineEmits(['edit','archive','delete','restore'])
-const menu=ref(null)
+defineEmits(['edit','archive','delete','restore'])
 const {photoView,images,refreshExpiredPhoto}=useRecordPhotos(()=>props.row,true,()=>props.detail)
+const customTitle=computed(()=>props.row.title !== essayTitle(props.row.content??''))
 
-function closeMenu() {
-  menu.value.open=false
-  menu.value.querySelector('summary')?.focus()
-}
-
-function operate(action) {
-  closeMenu()
-  emit(action,props.row)
-}
 </script>
 
 <template>
-  <article ref="photoView" class="panel essay-card">
+  <article ref="photoView" class="panel essay-card" :class="{ 'essay-detail':detail }">
     <header class="essay-heading">
-      <h2 v-if="detail || trash" class="essay-title" :class="{ 'line-clamp-1':!detail }">{{ row.title }}</h2>
-      <h2 v-else class="essay-title min-w-0"><RouterLink class="essay-title-link record-card-open line-clamp-1" :to="{name:'essay',params:{id:row.id}}">{{ row.title }}</RouterLink></h2>
-      <div class="flex flex-wrap items-center justify-end gap-2">
+      <div class="min-w-0">
         <time class="essay-date text-xs tabular-nums" :datetime="row.record_date">{{ displayDate(row.record_date,row.calendar_date) }}</time>
-        <details v-if="!detail && !trash" ref="menu" class="essay-menu record-card-interactive" data-back-menu @keydown.esc.stop="closeMenu">
-          <summary class="btn btn-quiet min-h-11 min-w-11" :aria-label="`更多操作 · ${row.title}`"><Ellipsis :size="20" aria-hidden="true" /></summary>
-          <div class="panel essay-menu-actions">
-            <button type="button" class="btn btn-quiet min-h-11" :disabled="busy" @click="operate('edit')">编辑</button>
-            <button type="button" class="btn btn-quiet min-h-11" :disabled="busy" @click="operate('archive')">{{ row.is_archived?'取消归档':'归档' }}</button>
-            <button type="button" class="btn btn-quiet min-h-11" :disabled="busy" @click="operate('delete')">删除</button>
-          </div>
-        </details>
+        <span v-if="detail" class="essay-date text-xs tabular-nums"> · {{ diaryWeekday(row.record_date) }} · {{ diaryWordCount(row.content) }} 字</span>
+        <h2 v-if="detail || trash" class="essay-title" :class="{ 'sr-only':detail&&!customTitle }">{{ row.title }}</h2>
+        <ul v-if="!detail && row.tags?.length" class="essay-inline-tags" aria-label="标签">
+          <li v-for="tag in row.tags.slice(0,3)" :key="tag" class="tag">{{ tag }}</li>
+        </ul>
       </div>
+      <RecordActions v-if="!trash" :name="row.title" :busy="busy" :archived="row.is_archived" :detail="detail"
+        :copy-content="row.content" @select="$emit($event,row)" />
     </header>
-    <p class="essay-prose text-sm leading-relaxed" :class="{ 'line-clamp-3':!detail }">{{ row.content }}</p>
-    <ul v-if="row.tags?.length" class="flex flex-wrap gap-1" aria-label="标签">
+    <RouterLink v-if="!detail&&!trash" class="record-card-open essay-prose line-clamp-2" :aria-label="row.title" :to="{name:'essay',params:{id:row.id}}">{{ row.content }}</RouterLink>
+    <JournalText v-else-if="detail" :content="row.content" class="essay-body" />
+    <p v-else class="essay-prose text-sm leading-relaxed">{{ row.content }}</p>
+    <ul v-if="detail&&row.tags?.length" class="flex flex-wrap gap-1" aria-label="标签">
       <li v-for="tag in row.tags" :key="tag" class="tag">{{ tag }}</li>
     </ul>
-    <PhotoGrid v-if="!trash&&images.length" class="record-card-interactive" :images="images" :preview="!detail" :max="Infinity" @image-error="refreshExpiredPhoto" />
-    <footer v-if="trash || detail" class="flex gap-2 flex-wrap record-card-interactive">
-      <button v-if="trash" class="btn btn-quiet min-h-11" :disabled="busy" @click="$emit('restore',row)">恢复随笔</button>
-      <template v-else>
-        <button class="btn btn-quiet min-h-11" :disabled="busy" @click="$emit('edit',row)">编辑</button>
-        <button v-if="detail" class="btn btn-quiet min-h-11" :disabled="busy" @click="$emit('archive',row)">{{ row.is_archived?'取消归档':'归档' }}</button>
-        <button v-if="detail" class="btn btn-quiet min-h-11" :disabled="busy" @click="$emit('delete',row)">移入回收站</button>
-      </template>
-    </footer>
+    <PhotoGrid v-if="!trash&&images.length" class="record-card-interactive" :images="images" :preview="!detail"
+      :cols-mobile="detail?2:3" :cols-desktop="detail?2:3" :max="Infinity" @image-error="refreshExpiredPhoto" />
+    <button v-if="trash" class="btn btn-quiet min-h-11 justify-self-start" :disabled="busy" @click="$emit('restore',row)">恢复随笔</button>
+    <footer v-if="detail" class="detail-edit-bar"><button class="btn btn-primary" :disabled="busy" @click="$emit('edit',row)"><Pencil :size="16" /> 编辑记录</button></footer>
   </article>
 </template>
 
 <style scoped>
-.essay-card { position:relative; display:grid; min-width:0; gap:.85rem; padding:var(--record-card-padding); overflow:hidden; }
+.essay-card { position:relative; display:grid; min-width:0; gap:5px; padding:var(--record-card-padding); border-radius:12px; }
+.essay-detail { padding:16px; gap:12px; }
+.essay-detail .essay-heading { border-bottom:1px solid var(--line); padding-bottom:9px; }
+.essay-body { margin-inline:auto; width:100%; }
+.essay-detail .essay-prose { font-size:16px; line-height:1.8; }
 .essay-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.75rem; align-items:center; }
-.essay-card:has(.essay-menu[open]) { z-index:2; }
-.essay-card:has(.essay-menu[open]) { overflow:visible; }
-.essay-menu summary { list-style:none; cursor:pointer; }
-.essay-menu summary::-webkit-details-marker { display:none; }
-.essay-menu-actions { position:absolute; inset-inline-end:0; top:100%; width:max-content; padding:.4rem; display:grid; gap:.25rem; }
-.essay-title { color:var(--text-primary,var(--text)); font-size:1rem; font-weight:500; overflow-wrap:anywhere; }
-.essay-title-link { color:inherit; }
+.essay-title { color:var(--heading); font-size:20px; font-weight:650; overflow-wrap:anywhere; }
+.essay-inline-tags { display:inline-flex; gap:4px; margin-inline-start:6px; max-width:100%; vertical-align:middle; overflow:hidden; }
+.essay-inline-tags .tag { white-space:nowrap; max-width:5em; text-overflow:ellipsis; overflow:hidden; }
 .essay-date { color:var(--text-tertiary,var(--muted)); }
-.essay-prose { color:var(--text-secondary,var(--muted)); font-weight:400; font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; }
+.essay-prose { color:var(--text); font-weight:400; font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; }
 </style>

@@ -84,7 +84,8 @@ export async function saveContact(input, expected?: string) {
       const eventId = previous?.birthday_event_id || (birthdaySync ? crypto.randomUUID() : null)
       const [event] = eventId ? await tx.select<StoredRow>(
         'SELECT * FROM events WHERE profile_id=? AND uuid=?',[profile,eventId]) : []
-      const saved = toStored('contacts',profile,id,{...changes,birthday_event_id:eventId},state,old)
+      const saved = toStored('contacts',profile,id,{...changes,local_details:input.local_details ?? previous?.local_details,
+        birthday_event_id:eventId},state,old)
       await writeStored(tx,'contacts',saved)
       if (eventId) {
         const prior = event && toEntity('events',event)

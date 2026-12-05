@@ -341,10 +341,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="habits-page">
-    <PageHeader class="habits-page-header" :eyebrow-icon="CalendarDays" eyebrow-text="习惯与日历"
-      :title="archivedHabits ? '已归档习惯' : '岁月循记'"
-      :subtitle="archivedHabits ? '归档会保留全部历史打卡，可随时恢复习惯。' : '查看每天的记录，积累想坚持的习惯。'">
+  <div class="habits-page compact-page">
+    <PageHeader compact :title="archivedHabits ? '已归档习惯' : '岁月循记'" :mark="CalendarDays">
       <template v-if="archivedHabits" #actions>
         <RouterLink class="btn btn-quiet back-to-habits" :to="{ name: 'habits' }">
           <ArrowLeft :size="16" aria-hidden="true" /> 返回岁月循记

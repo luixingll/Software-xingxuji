@@ -1,7 +1,8 @@
 <script setup>
 import { useFormDraft } from '../../lib/useFormDraft.js'
-import { computed, onMounted, reactive, ref } from 'vue'
-import { X } from 'lucide-vue-next'
+import { computed, reactive, ref } from 'vue'
+import { CalendarHeart } from 'lucide-vue-next'
+import EditSheet from '../EditSheet.vue'
 import { saveEntry } from '../../repository/index.ts'
 import DatePickerWithCalendar from '../DatePickerWithCalendar.vue'
 import { dateFields } from '../../utils/chinadate.js'
@@ -20,13 +21,10 @@ const draft = reactive({
 const clearDraft = useFormDraft('important-day:' + (props.entry?.id ?? 'new'), draft, { version: props.entry?.updated_at })
 const error = ref('')
 const saving = ref(false)
-const dialog = ref(null)
 const bounds = computed(() => draft.yearly ? {} : importantDayDateBounds(draft.mode, props.today))
 const showOriginalDate = computed(() => props.entry && draft.mode === props.entry.mode && draft.date === props.entry.end_date
   && !allowedImportantDayDate(draft.date, draft.mode, props.today))
 const repeatHint = computed(() => !draft.yearly && ['birthday', 'friend_birthday', 'anniversary'].includes(draft.type))
-
-onMounted(() => dialog.value.showModal())
 
 function switchMode(mode) {
   if (draft.mode === mode) return
@@ -67,13 +65,10 @@ async function submit() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel important-day-form" aria-labelledby="important-day-form-title" @cancel.prevent="close">
-    <form class="grid gap-3" @submit.prevent="submit">
-      <header class="flex items-center justify-between gap-2">
-        <h3 id="important-day-form-title">{{ entry ? '编辑重要日' : '添加重要日' }}</h3>
-        <button class="btn btn-quiet day-touch" type="button" aria-label="关闭表单" :disabled="saving" @click="close"><X :size="17" /></button>
-      </header>
-      <label class="grid gap-1">日子名称<input v-model="draft.title" class="field" maxlength="160" required autofocus /></label>
+  <EditSheet :title="entry ? '编辑重要日' : '添加重要日'" caption="岁月循记" :icon="CalendarHeart"
+    :locked="saving" @close="close" @submit="submit">
+      <div class="edit-sheet-section">
+      <label class="grid gap-1">日子名称<input v-model="draft.title" class="field" maxlength="160" required /></label>
       <fieldset class="day-mode">
         <legend>模式</legend>
         <label><input type="radio" name="important-day-mode" :checked="draft.mode === 'countdown'" @change="switchMode('countdown')" /> 还有多久到</label>
@@ -91,20 +86,16 @@ async function submit() {
       <label v-if="draft.mode === 'countdown'" class="day-switch"><input v-model="draft.yearly" type="checkbox" role="switch" /> 每年重复</label>
       <p v-if="repeatHint" class="muted text-sm">{{ draft.mode === 'countup'
         ? '这一日期只需记录一次，之后会持续累计。' : '当前仅记录一次。每年都想记得这个日子时，可以开启「每年重复」。' }}</p>
-      <label class="grid gap-1">备注<textarea v-model="draft.notes" class="field" rows="2" maxlength="2000"></textarea></label>
-      <p v-if="error" class="status-error" role="alert">{{ error }}</p>
-      <div class="flex justify-end gap-2">
-        <button class="btn btn-quiet day-touch" type="button" :disabled="saving" @click="close">取消</button>
-        <button class="btn btn-primary day-touch" type="submit" :disabled="saving">{{ saving ? '正在保存…' : '保存重要日' }}</button>
       </div>
-    </form>
-  </dialog>
+      <label class="edit-sheet-section">备注<textarea v-model="draft.notes" class="field" rows="2" maxlength="2000"></textarea></label>
+      <p v-if="error" class="status-error" role="alert">{{ error }}</p>
+      <template #actions>
+        <button class="btn btn-primary day-touch" type="submit" :disabled="saving">{{ saving ? '正在保存…' : '保存重要日' }}</button>
+      </template>
+  </EditSheet>
 </template>
 
 <style scoped>
-.important-day-form { width: min(33rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 1.5rem); margin: auto; padding: 1rem; color: var(--text); }
-.important-day-form::backdrop { background: rgb(25 20 33 / 52%); }
-h3 { font-size: 1.1rem; font-weight: 700; }
 .field { width: 100%; min-width: 0; }
 .day-mode { display: flex; flex-wrap: wrap; gap: .45rem .9rem; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: .5rem; }
 .day-mode label, .day-switch { min-height: 2.75rem; display: flex; align-items: center; gap: .3rem; }

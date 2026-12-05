@@ -164,24 +164,6 @@ input.field, select.field, textarea.field {
 }
 .status-success { color: var(--positive); background: color-mix(in srgb, var(--positive), transparent 90%); }
 
-.welcome-banner {
-  position: relative; min-height: 247px; isolation: isolate; display: flex; align-items: center; overflow: hidden;
-  border-radius: 17px; background: #252135 url("/moonlit-valley.webp") 63% 51% / cover no-repeat; color: #f9f6f4;
-}
-.welcome-banner::before {
-  content: ""; position: absolute; z-index: -1; inset: 0;
-  background: linear-gradient(90deg, #241e31 0%, #241e31cf 24%, #241e3140 54%, transparent 100%);
-}
-.welcome-inner { padding: 31px clamp(25px, 4.25vw, 59px); min-width: 0; }
-.welcome-date { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #e0d4e8; letter-spacing: .055em; }
-.welcome-inner h1 {
-  font: 700 clamp(29px, 4.05vw, 51px)/1.2 var(--serif); letter-spacing: .045em;
-  margin: 16px 0 25px; overflow-wrap: anywhere;
-}
-.welcome-button { color: #342641; background: #f4edf2; padding-inline: 13px; border-radius: 8px; }
-.welcome-button:hover { background: white; }
-.welcome-button > svg:last-child { margin-left: 6px; }
-.welcome-button:focus-visible { outline-color: #efe0ff; }
 .dashboard-section { margin-top: 25px; }
 .section-title, .insight-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .section-title { margin: 0 0 11px; }
@@ -272,7 +254,6 @@ input.field, select.field, textarea.field {
 .auth-dialog::backdrop { background: #17132375; }
 
 @media (max-width: 1050px) {
-  .welcome-banner { min-height: 220px; }
   .overview-card { gap: 10px; padding-inline: 11px; }
   .overview-arrow { right: 9px; top: 9px; }
 }
@@ -287,10 +268,6 @@ input.field, select.field, textarea.field {
   .top-actions .icon-btn { width: 44px; min-height: 44px; padding: 0; }
   .top-divider { display: none; }
   .content-wrap { padding-inline: 13px; }
-  .welcome-banner { min-height: 190px; background-position: 65% center; }
-  .welcome-banner::before { background: linear-gradient(90deg, #241e31ed 3%, #241e31bf 38%, #241e310a 100%); }
-  .welcome-inner { padding: 20px; }
-  .welcome-inner h1 { margin: 13px 0 17px; font-size: 29px; }
   .overview-grid { gap: 7px; }
   .overview-card { min-height: 96px; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px; }
   .overview-card .palette-icon { width: 27px; height: 27px; border-radius: 7px; }

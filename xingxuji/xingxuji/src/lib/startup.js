@@ -1,5 +1,4 @@
 import { appStore } from '../stores/appStore.js'
-import { takeNativeColdStart } from '../utils/nativeLifecycle.js'
 
 const onboardingKey = 'xingxuji:first_launch_done'
 
@@ -11,12 +10,14 @@ export function localOnboardingPending() {
   return !localStorage.getItem(onboardingKey)
 }
 
-export function startupDestination(to, { platform, localArchive, direct, coldStart, signedIn, firstNavigation, needsOnboarding, publicPage }) {
+export function startupDestination(to, { platform, localArchive, direct, signedIn, firstNavigation, needsOnboarding, publicPage, replayGuide }) {
   if (publicPage) return true
+  const hasGuide = platform.native || platform.desktop
+  if (to === 'welcome' && hasGuide && replayGuide) return true
   if (localArchive && !direct && firstNavigation && needsOnboarding) {
-    return to === 'login' ? true : { name: 'login', replace: true }
+    if (to === 'login' || to === 'welcome' && hasGuide) return true
+    return { name:hasGuide ? 'welcome' : 'login', replace:true }
   }
-  if (platform.native && firstNavigation && coldStart) return to === 'welcome' ? true : { name: 'welcome', replace: true }
   if (to === 'welcome') return { name: 'home', replace: true }
   if (localArchive) return to === 'reset-password' || (direct && to === 'login') ? { name: 'home', replace: true } : true
   if (to === 'reset-password') return true
@@ -30,8 +31,6 @@ export function isNativeLaunchEntry(navigationType, { pathname, hash }) {
 }
 
 export function createStartupGuard(ready, signedIn, hasLocalSession = signedIn) {
-  const native = appStore.platform.native
-  const launchEntry = native && isNativeLaunchEntry(performance.getEntriesByType('navigation')[0]?.type, window.location)
   let firstNavigation = true
   let welcomePending = false
   return async to => {
@@ -41,7 +40,7 @@ export function createStartupGuard(ready, signedIn, hasLocalSession = signedIn) 
       return true
     }
     const result = startupDestination(to.name, {
-      ...appStore, coldStart: launchEntry && firstNavigation && takeNativeColdStart(), signedIn: signedIn(), firstNavigation,
+      ...appStore, signedIn:signedIn(), firstNavigation, replayGuide:to.query.guide === '1',
       needsOnboarding: appStore.localArchive && !appStore.direct && !hasLocalSession() && localOnboardingPending(),
       publicPage: to.meta.public,
     })

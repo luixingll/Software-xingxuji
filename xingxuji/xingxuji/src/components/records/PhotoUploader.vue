@@ -24,6 +24,7 @@ const props = defineProps({
 const emit = defineEmits(['busy', 'change'])
 const label = computed(() => props.heading || (({ movie: '观影照片', trip: '旅行照片', social: '情谊照片', 'wish-cover': '封面图', diary: '日记照片' })[props.kind] ?? '记录照片'))
 const fileInput = ref(null)
+const sourcePicker = ref(null)
 const picking = ref(false)
 const addError = ref('')
 const grabbed = ref(null)
@@ -210,6 +211,16 @@ async function selectImages() {
   } finally { picking.value = false }
 }
 
+function addImages() {
+  if (imageKitSettings.value && appStore.platform.native) sourcePicker.value.showModal()
+  else void selectImages()
+}
+
+function selectSource(take = false) {
+  sourcePicker.value.close()
+  void (take ? takePhoto() : selectImages())
+}
+
 async function queueNativeImage(image) {
   if (!image.webPath) throw new Error('无法读取照片。')
   const response = await fetch(image.webPath)
@@ -355,13 +366,17 @@ defineExpose({ beginSave, finishSave, discard })
       <input ref="fileInput" class="sr-only" type="file" :accept="imageKitSettings ? 'image/jpeg,image/png,image/webp' : 'image/*'"
         :multiple="limit > 1" tabindex="-1"
         :aria-label="`选择${label}`" @change="chooseFiles" />
-      <button type="button" class="btn btn-quiet" :disabled="picking || items.length >= limit" @click="selectImages">
-        <ImagePlus :size="17" aria-hidden="true" /> 选择照片
+      <button type="button" class="photo-add" :disabled="picking || items.length >= limit" @click="addImages">
+        <ImagePlus :size="20" aria-hidden="true" /> 添加照片
       </button>
-      <button v-if="imageKitSettings && appStore.platform.native" type="button" class="btn btn-quiet"
-        :disabled="picking || items.length >= limit" @click="takePhoto"><CameraIcon :size="17" aria-hidden="true" /> 拍照</button>
-      <span class="muted">{{ items.length }} / {{ limit }} 张</span>
+      <span class="muted tabular-nums">{{ items.length }} / {{ limit }} 张</span>
     </div>
+    <dialog v-if="imageKitSettings && appStore.platform.native" ref="sourcePicker" class="star-sheet" aria-label="添加照片">
+      <span class="sheet-handle"></span>
+      <header class="sheet-heading"><h2>添加照片</h2><button class="text-button" type="button" @click="sourcePicker.close()">关闭</button></header>
+      <button class="action-row" type="button" @click="selectSource()"><ImagePlus :size="18" aria-hidden="true" /> 选择照片</button>
+      <button class="action-row" type="button" @click="selectSource(true)"><CameraIcon :size="18" aria-hidden="true" /> 拍照</button>
+    </dialog>
 
     <p v-if="addError" class="status-error" role="alert">{{ addError }}</p>
     <p v-if="transfers.length && uploadsDone !== transfers.length" class="muted photo-transfer-count" role="status">
@@ -423,13 +438,17 @@ defineExpose({ beginSave, finishSave, discard })
 </template>
 
 <style scoped>
-.photo-uploader { display: grid; gap: .65rem; min-width: 0; border: 1px solid var(--line); border-radius: .75rem; padding: .7rem; }
+.photo-uploader { display:grid; gap:10px; min-width:0; border:1px solid var(--line); border-radius:16px; padding:12px; background:var(--surface); }
 .photo-uploader legend { padding: 0 .25rem; font-size: .86rem; font-weight: 650; }
 .photo-uploader-toolbar, .photo-item-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .photo-uploader-toolbar { justify-content: space-between; }
 .photo-uploader-toolbar .muted, .photo-transfer-count { font-size: .8rem; }
+.photo-add { min-height:50px; min-width:120px; display:flex; justify-content:center; align-items:center; gap:7px;
+  padding:7px 12px; border:1px dashed var(--accent); border-radius:12px; color:var(--accent); background:var(--accent-soft); font-weight:620; }
+.photo-add:hover:not(:disabled) { border-style:solid; }
 .photo-list { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
-.photo-item { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; min-width: 0; gap: .55rem; padding: .4rem; border: 1px solid var(--line); border-radius: .65rem; }
+.photo-item { display:grid; grid-template-columns:clamp(60px,22%,92px) minmax(0,1fr); align-items:start; min-width:0;
+  gap:10px; padding:8px; border:1px solid var(--line); border-radius:12px; background:var(--surface-alt); }
 .photo-item.is-target { border-color: var(--accent); outline: 1px solid var(--accent); }
 .photo-preview { position: relative; overflow: hidden; aspect-ratio: 4 / 3; border-radius: .4rem; background: var(--surface-alt); }
 .photo-artwork { aspect-ratio: 3 / 4; max-width: 12rem; }

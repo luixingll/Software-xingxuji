@@ -246,9 +246,9 @@ export async function sqliteWishOverview(today: string, category: string, pages:
     min(CASE WHEN status='pending' AND coalesce(json_extract(data,'$.time_type'),'someday')='someday' AND is_archived=0 THEN uuid END) AS candidate
     FROM wishlist WHERE ${scope}`
   const cte = `WITH wishes AS (SELECT *,CASE WHEN is_archived=1 THEN 'archived' WHEN status='fulfilled' THEN 'fulfilled'
-    WHEN target_month IS NULL THEN 'someday' WHEN target_month<? THEN 'past' ELSE 'upcoming' END AS grp
+    WHEN target_month IS NULL THEN 'someday' WHEN coalesce(json_extract(data,'$.local_details.targetDay'),target_month||'-31')<? THEN 'past' ELSE 'upcoming' END AS grp
     FROM wishlist WHERE ${scope} AND (?='' OR category=?)) `
-  const args = [today.slice(0,7),profile,category,category]
+  const args = [today,profile,category,category]
   const [[totals], counts, grouped] = await Promise.all([
     db.select(statsQuery,[profile]),
     db.select(`SELECT category,count(*) AS total FROM wishlist WHERE ${scope} GROUP BY category`,[profile]),
@@ -299,11 +299,13 @@ export async function sqliteHabitStats(month: string, day: string, ids: string[]
       (SELECT count(*) FROM checks WHERE parent_uuid=h.uuid AND is_on_time=0 AND substr(record_date,1,7)=substr((SELECT month FROM scope),1,7)) AS monthly_late,
       coalesce((SELECT run FROM streaks WHERE parent_uuid=h.uuid AND last >= (SELECT date(today,'-1 day') FROM scope) ORDER BY last DESC LIMIT 1),0) AS streak,
       coalesce((SELECT max(run) FROM streaks WHERE parent_uuid=h.uuid),0) AS longest,
-      (SELECT data FROM checks WHERE parent_uuid=h.uuid AND record_date=(SELECT selected FROM scope)) AS checkin FROM habits h`
+      (SELECT data FROM checks WHERE parent_uuid=h.uuid AND record_date=(SELECT selected FROM scope)) AS checkin,
+      (SELECT json_group_array(record_date) FROM checks WHERE parent_uuid=h.uuid AND record_date IN (SELECT d FROM days)) AS month_dates,
+      (SELECT month FROM scope) AS month FROM habits h`
   const rows = await db.select<Record<string, any>>(sql,[profile,today,first,day,profile,...ids])
   return Object.fromEntries(rows.map(row => {
     const check = row.checkin ? JSON.parse(row.checkin) : null
-    return [row.uuid,{frequency:row.frequency,progress:{completed:row.monthly,goal:row.goal,days:row.monthly,expected:row.goal,
+    return [row.uuid,{frequency:row.frequency,month:row.month,monthDates:JSON.parse(row.month_dates),progress:{completed:row.monthly,goal:row.goal,days:row.monthly,expected:row.goal,
       ontimeDays:row.monthly_on,lateDays:row.monthly_late,percent:row.goal?Math.round(row.monthly*100/row.goal):0},
       streak:row.streak,longestStreak:row.longest,onTimeRate:row.total?Math.round(row.ontime*100/row.total):0,
       punctuality:{onTime:row.ontime,late:row.late,total:row.total},checkinId:check?.id ?? null,

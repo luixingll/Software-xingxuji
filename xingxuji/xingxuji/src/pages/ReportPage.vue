@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChartColumn, ChevronLeft, ChevronRight, Download, ImageDown } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
-import RecordMonthInput from '../components/records/RecordMonthInput.vue'
+import YearMonthPicker from '../components/records/YearMonthPicker.vue'
 import MonthlyReview from '../components/report/MonthlyReview.vue'
 import AnnualReview from '../components/report/AnnualReview.vue'
 import { periodLabel, summary } from '../components/report/presentation.js'
@@ -86,20 +86,21 @@ function json() {
 </script>
 
 <template>
-  <div class="review-page tabular-nums">
-    <PageHeader class="review-toolbar" :eyebrow-icon="ChartColumn" eyebrow-text="记录统计"
-      title="回望" subtitle="月度简述与年度报告。" />
-    <div class="review-filters">
-      <div class="review-tabs" role="group" aria-label="报告周期">
-        <button type="button" :aria-pressed="!annual" @click="annual=false">月度</button>
-        <button type="button" :aria-pressed="annual" @click="annual=true">年度</button>
+  <div class="review-page compact-page tabular-nums">
+    <PageHeader compact title="回望" :mark="ChartColumn" />
+    <div class="panel review-navigation">
+      <div class="review-filters">
+        <div class="review-tabs" role="group" aria-label="报告周期">
+          <button type="button" :aria-pressed="!annual" @click="annual=false">月度</button>
+          <button type="button" :aria-pressed="annual" @click="annual=true">年度</button>
+        </div>
+        <YearMonthPicker v-model="month" :annual="annual" required />
       </div>
-      <RecordMonthInput v-model="month" required />
-    </div>
-    <div class="review-controls">
-      <button class="icon-btn" :aria-label="annual ? '上一年' : '上个月'" @click="shift(-1)"><ChevronLeft :size="18" /></button>
-      <strong>{{ title }}</strong>
-      <button class="icon-btn" :aria-label="annual ? '下一年' : '下个月'" @click="shift(1)"><ChevronRight :size="18" /></button>
+      <div class="review-controls">
+        <button class="icon-btn" :aria-label="annual ? '上一年' : '上个月'" @click="shift(-1)"><ChevronLeft :size="18" /></button>
+        <strong>{{ title }}</strong>
+        <button class="icon-btn" :aria-label="annual ? '下一年' : '下个月'" @click="shift(1)"><ChevronRight :size="18" /></button>
+      </div>
     </div>
     <p v-if="error" role="alert" class="status-error">{{ error }} <button class="btn btn-quiet" @click="load(true)">重试</button></p>
     <p v-else-if="loading" role="status" class="muted">正在整理记录…</p>
@@ -129,21 +130,15 @@ function json() {
 <style>
 .review-page,.review-sheet { display:grid; gap:14px; min-width:0; }
 .review-controls,.review-tabs,.review-actions,.review-highlights,.review-tags { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.review-page .review-toolbar { margin:0; }
-.review-page .review-toolbar h1 {
-  font:700 clamp(26px,4vw,36px)/1.3 var(--serif);
-  letter-spacing:normal;
-}
 .review-filters { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:end; gap:8px 12px; }
-.review-filters label { margin-inline-start:auto; }
-.review-filters input { width:100%; min-width:0; }
+.review-navigation { padding:10px; display:grid; gap:8px; }
 .review-tabs { flex-wrap:nowrap; gap:2px; padding:3px; border-radius:10px; border:1px solid var(--line); background:var(--surface-alt); }
 .review-tabs button { min-height:44px; padding:0 12px; border-radius:7px; white-space:nowrap; }
 .review-tabs button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); font-weight:650; }
 .review-controls .icon-btn { min-width:44px; min-height:44px; }
-.review-controls { gap:6px; }
+.review-controls { gap:6px; justify-content:space-between; padding-top:5px; border-top:1px solid var(--line); }
 .review-controls strong { min-width:8em; text-align:center; }
-.review-lede { border-left:3px solid var(--chart); padding:3px 12px; }
+.review-lede { border-inline-start:3px solid var(--chart); padding:9px 12px; background:var(--accent-soft); border-radius:0 12px 12px 0; }
 .review-lede h2 { font:650 1.2rem/1.5 var(--serif); }
 .review-lede p { margin-top:3px; color:var(--muted); }
 .review-numbers { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }

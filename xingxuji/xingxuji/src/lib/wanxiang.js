@@ -15,6 +15,7 @@ export function recordStatus(kind, value) {
 const rangeDay = (year, month, day) => localDate(new Date(Date.UTC(year, month, day, 12)))
 export function wanxiangRange(scope = 'month', month = '', today = localDate()) {
   if (scope === 'all') return { dateFrom: null, dateTo: null }
+  if (scope === 'specific' && /^\d{4}$/.test(month)) return { dateFrom:month+'-01-01', dateTo:month+'-12-31' }
   if (scope === 'specific' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) scope='month'
   const [year, number, day] = (scope === 'specific' ? month + '-01' : today).split('-').map(Number)
   if (scope === 'specific') return { dateFrom: month + '-01', dateTo: rangeDay(year, number, 0) }

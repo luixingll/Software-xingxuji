@@ -1,8 +1,8 @@
 <script setup>
-import './recordDialog.css'
 import { useFormDraft } from '../../lib/useFormDraft.js'
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { X } from 'lucide-vue-next'
+import { UsersRound, X } from 'lucide-vue-next'
+import EditSheet from '../EditSheet.vue'
 import { localDate } from '../../lib/dates.js'
 import { saveSocialRecord } from '../../repository/index.ts'
 import { listContacts, readContact, saveContact } from '../../repository/contactDirectory.ts'
@@ -10,6 +10,8 @@ import DatePickerWithCalendar from '../DatePickerWithCalendar.vue'
 import { cleanNames, socialCustomTypeLimit, socialFeelingLimit, socialPersonLimit, socialTypes } from '../../lib/socialRecords.js'
 import { recordPhotoImages } from '../../lib/photoRecords.js'
 import PhotoUploader from './PhotoUploader.vue'
+import { appStore } from '../../stores/appStore.js'
+import { localSocialDetails } from '../../lib/localRecordDetails.js'
 
 const props = defineProps({ record: { type: Object, default: null } })
 const emit = defineEmits(['close', 'saved'])
@@ -21,11 +23,11 @@ const draft = reactive({ title: props.record?.title ?? '', type: props.record?.t
   people: [...(props.record?.people ?? [])], contact_ids:[...(props.record?.contact_ids ?? [])],
   record_date: props.record?.record_date ?? localDate(),
   location: props.record?.location ?? '', cost: props.record?.cost ?? '', feeling: props.record?.feeling ?? '',
-  content: props.record?.content ?? '', tags: (props.record?.tags ?? []).join('，') })
+  content: props.record?.content ?? '', tags: (props.record?.tags ?? []).join('，'),
+  local_details:localSocialDetails(props.record?.local_details) })
 const clearDraft = useFormDraft('social:' + (original?.id ?? 'new'), draft, {
   version: props.record?.updated_at, extra: { calendarDate },
 })
-const dialog = ref(null)
 const uploader = ref(null)
 const photosBusy = ref(false)
 const saving = ref(false)
@@ -41,7 +43,6 @@ let request = 0
 let searchTimer
 
 onMounted(async () => {
-  dialog.value.showModal()
   try {
     const selected=await Promise.all(draft.contact_ids.map(readContact))
     for (const row of selected.filter(Boolean)) names[row.id]=row.name
@@ -115,7 +116,9 @@ async function save() {
     const people = cleanNames([...draft.people, ...person.value.split(/[,，、\n]/)])
     const images = photos.beginSave()
     staged = true
-    const record = await saveSocialRecord({ ...draft, calendar_date: calendarDate.value, id, people, images, expectedUpdatedAt: original?.updated_at,
+    const firstName = people[0] ?? names[draft.contact_ids[0]]
+    const title = draft.title.trim() || (firstName ? `和${firstName}相聚` : draft.type==='other' ? draft.custom_type.trim() || '一次相聚' : '一次'+socialTypes[draft.type])
+    const record = await saveSocialRecord({ ...draft, title,local_details:localSocialDetails(draft.local_details), calendar_date: calendarDate.value, id, people, images, expectedUpdatedAt: original?.updated_at,
       tags: draft.tags.split(/[,，、\n]/) }, !original)
     photos.finishSave(true)
     staged = false
@@ -129,23 +132,26 @@ async function save() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel record-dialog social-editor" aria-labelledby="social-editor-title" @cancel.prevent="close">
-    <form class="record-form" @submit.prevent="save">
-      <header class="record-dialog-header">
-        <h2 id="social-editor-title">{{ record ? '编辑情谊记录' : '添加情谊记录' }}</h2>
-        <button class="btn btn-quiet record-dialog-close" type="button" aria-label="关闭编辑窗口" :disabled="saving || closing || photosBusy" @click="close"><X :size="19" /></button>
-      </header>
-      <label class="grid gap-1">标题<input v-model="draft.title" class="field" maxlength="160" required autofocus /></label>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label class="grid gap-1">类型<select v-model="draft.type" class="field">
-          <option v-for="(label, value) in socialTypes" :key="value" :value="value">{{ label }}</option>
-        </select></label>
+  <EditSheet :title="record ? '编辑情谊记录' : '添加情谊记录'" caption="人间留味" :icon="UsersRound"
+    :locked="saving || closing || photosBusy || adding" @close="close" @submit="save">
+      <div class="edit-sheet-section">
+        <label class="grid gap-1">标题<input v-model="draft.title" class="field" maxlength="160" placeholder="留空时根据参与人生成" /></label>
+        <fieldset class="min-w-0">
+          <legend>类型</legend>
+          <div class="edit-choice-row">
+            <button v-for="(label,value) in socialTypes" :key="value" type="button" class="edit-choice"
+              :aria-pressed="draft.type===value && (value!=='other' || draft.custom_type!=='视频通话')"
+              @click="draft.type=value; if(value==='other' && draft.custom_type==='视频通话') draft.custom_type=''">{{ label }}</button>
+            <button type="button" class="edit-choice" :aria-pressed="draft.type==='other' && draft.custom_type==='视频通话'"
+              @click="draft.type='other'; draft.custom_type='视频通话'">视频</button>
+          </div>
+        </fieldset>
+        <label v-if="draft.type === 'other'" class="grid gap-1">自定义类型（选填）
+          <input v-model="draft.custom_type" class="field" :maxlength="socialCustomTypeLimit" placeholder="如：探望、婚礼、送别" />
+        </label>
         <DatePickerWithCalendar v-model="draft.record_date" v-model:details="calendarDate" label="日期" required />
       </div>
-      <label v-if="draft.type === 'other'" class="grid gap-1">自定义类型（选填）
-        <input v-model="draft.custom_type" class="field" :maxlength="socialCustomTypeLimit" placeholder="如：探望、婚礼、送别" />
-      </label>
-      <fieldset class="min-w-0 grid gap-1" @focusin="peopleFocused = true" @focusout="peopleFocused = $event.currentTarget.contains($event.relatedTarget)">
+      <fieldset class="edit-sheet-section" @focusin="peopleFocused = true" @focusout="peopleFocused = $event.currentTarget.contains($event.relatedTarget)">
         <legend>参与人</legend>
         <ul v-if="draft.people.length" class="flex gap-1 flex-wrap" aria-label="已选参与人">
           <li v-for="name in draft.people" :key="name">
@@ -170,21 +176,24 @@ async function save() {
         </ul>
         <p v-if="peopleError" class="status-error" role="alert">{{ peopleError }}</p>
       </fieldset>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="edit-sheet-section edit-sheet-grid">
         <label class="grid gap-1">地点<input v-model="draft.location" class="field" maxlength="160" /></label>
         <label class="grid gap-1">花费（选填）<input v-model="draft.cost" class="field tabular-nums" type="number" min="0" max="999999999999.99" step="0.01" inputmode="decimal" /></label>
+        <label class="grid gap-1 edit-sheet-wide">感受<input v-model="draft.feeling" class="field" :maxlength="socialFeelingLimit" placeholder="最多 40 字" /></label>
+        <label class="grid gap-1 edit-sheet-wide">记录内容<textarea v-model="draft.content" class="field" rows="4" maxlength="12000"></textarea></label>
+        <template v-if="appStore.localArchive">
+          <label class="grid gap-1">心情标签<input v-model="draft.local_details.mood" class="field" maxlength="20" placeholder="例如：放松" /></label>
+          <label class="grid gap-1">AA 分摊人数<input v-model.number="draft.local_details.shares" class="field" type="number" min="2" max="100" placeholder="选填" /></label>
+          <label class="inline-flex gap-2 items-center edit-sheet-wide"><input v-model="draft.local_details.meetAgain" type="checkbox" /> 值得再约</label>
+        </template>
+        <label class="grid gap-1 edit-sheet-wide">标签<input v-model="draft.tags" class="field" maxlength="240" placeholder="用逗号或顿号分隔" /></label>
       </div>
-      <label class="grid gap-1">感受<input v-model="draft.feeling" class="field" :maxlength="socialFeelingLimit" placeholder="最多 40 字" /></label>
-      <label class="grid gap-1">记录内容<textarea v-model="draft.content" class="field" rows="4" maxlength="12000"></textarea></label>
       <PhotoUploader ref="uploader" kind="social" :record-id="id" :images="initialImages" :limit="9" :disabled="saving || closing" @busy="photosBusy = $event" />
-      <label class="grid gap-1">标签<input v-model="draft.tags" class="field" maxlength="240" placeholder="用逗号或顿号分隔" /></label>
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
-      <footer class="record-dialog-actions">
-        <button class="btn btn-quiet" type="button" :disabled="saving || closing || photosBusy" @click="close">取消</button>
+      <template #actions>
         <button class="btn btn-primary" type="submit" :disabled="saving || closing || photosBusy || adding">{{ saving ? '正在保存…' : '保存记录' }}</button>
-      </footer>
-    </form>
-  </dialog>
+      </template>
+  </EditSheet>
 </template>
 
 <style scoped>

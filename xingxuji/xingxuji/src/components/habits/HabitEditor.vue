@@ -7,7 +7,7 @@ import { notificationSettings, notifyLoaded } from '../../lib/notifications.js'
 import { reminderPreview } from '../../lib/reminderPreview.js'
 import { normalizeReminderClock, notifyDay } from '../../../supabase/functions/_shared/notify-rules.js'
 import { habitFrequency } from './progress.js'
-import CenteredDialog from '../CenteredDialog.vue'
+import EditSheet from '../EditSheet.vue'
 import { habitIcons } from './presentation.js'
 
 const props = defineProps({
@@ -80,11 +80,12 @@ async function save() {
 </script>
 
 <template>
-  <CenteredDialog :title="original ? '编辑习惯' : '新增习惯'" :busy="saving" @close="emit('close')">
-    <form @submit.prevent="save">
+  <EditSheet :title="original ? '编辑习惯' : '新增习惯'" caption="岁月循记" :icon="chosenIcon.component"
+    :locked="saving" @close="emit('close')" @submit="save">
+      <div class="edit-sheet-section">
       <label class="field">
         习惯名称
-        <input v-model="draft.title" maxlength="160" placeholder="例如：睡前阅读15分" required autofocus :disabled="saving" />
+        <input v-model="draft.title" maxlength="160" placeholder="例如：睡前阅读15分" required :disabled="saving" />
       </label>
       <div class="habit-form-grid">
         <label class="field habit-icon-field">
@@ -102,7 +103,8 @@ async function save() {
           </select>
         </label>
       </div>
-      <fieldset class="habit-window">
+      </div>
+      <fieldset class="habit-window edit-sheet-section">
         <legend>打卡时间段</legend>
         <div class="habit-form-grid">
           <label class="field">开始 <input v-model="draft.start" type="time" :disabled="saving" /></label>
@@ -110,10 +112,7 @@ async function save() {
         </div>
         <p class="muted">按北京时间判断，仅限同一天。留空为普通打卡。</p>
       </fieldset>
-      <label class="field">
-        备注
-        <textarea v-model="draft.notes" maxlength="200" rows="2" :disabled="saving"></textarea>
-      </label>
+      <div class="edit-sheet-section">
       <label class="habit-reminder">
         <input v-model="draft.reminder" type="checkbox" role="switch" :disabled="saving" />
         <span>启用提醒</span>
@@ -123,13 +122,15 @@ async function save() {
         <small class="muted">按所填时间提醒，留空时使用打卡窗口的开始时间或默认提醒时间。</small>
         <small v-if="reminderHint" class="muted" role="status">{{ reminderHint }}</small>
       </label>
+      </div>
+      <label class="edit-sheet-section field">备注
+        <textarea v-model="draft.notes" maxlength="200" rows="2" :disabled="saving"></textarea>
+      </label>
       <p v-if="error" class="status-error" role="alert">{{ error }}</p>
-      <footer class="centered-dialog-actions">
-        <button class="btn btn-quiet" type="button" :disabled="saving" @click="emit('close')">取消</button>
+      <template #actions>
         <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存习惯' }}</button>
-      </footer>
-    </form>
-  </CenteredDialog>
+      </template>
+  </EditSheet>
 </template>
 
 <style scoped>

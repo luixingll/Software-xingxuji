@@ -376,7 +376,8 @@ export async function saveSocialRecord(input, create = false) {
 
   if (!previous && !create) throw new Error('这条情谊记录已删除。')
   if (previous && create) throw new Error('这条情谊记录已存在。')
-  const saved = normalizeDemoRow(defaultRow({ ...previous, ...clean, id, kind: 'social', updated_at: new Date().toISOString() }))
+  const saved = normalizeDemoRow(defaultRow({ ...previous, ...clean,
+    ...(input.local_details ? { local_details:input.local_details } : {}), id, kind: 'social', updated_at: new Date().toISOString() }))
   await storeDemo(previous ? rows.map(row => row === previous ? saved : row) : [...rows, saved], 'social', {id, expected:input.expectedUpdatedAt})
   if (!previous) return saved
   const retained = new Set(saved.images.map(photo => photo.path))

@@ -7,15 +7,17 @@ const emit = defineEmits(['dismiss'])
 </script>
 
 <template>
-  <section class="welcome-banner" :class="{ 'welcome-birthday': birthday }" aria-labelledby="welcome-title">
+  <section class="home-observatory" :class="{ 'welcome-birthday': birthday }" aria-labelledby="welcome-title">
     <div v-if="birthday" class="birthday-sky" aria-hidden="true">
       <span v-for="meteor in 6" :key="meteor" class="birthday-meteor"></span>
     </div>
-    <div class="welcome-inner">
-      <p class="welcome-date"><CalendarDays :size="15" :stroke-width="1.7" />{{ dateText }}</p>
-      <h1 id="welcome-title">{{ birthday ? '生日快乐' : greeting }}，{{ name }}</h1>
+    <div class="home-greeting-copy">
+      <p class="home-greeting-date"><CalendarDays :size="14" :stroke-width="1.65" aria-hidden="true" />{{ dateText }}</p>
+      <h1 id="welcome-title" :title="name">
+        <span>{{ birthday ? '生日快乐' : greeting }}{{ name ? '，' : '' }}</span><span v-if="name" class="home-greeting-name">{{ name }}</span>
+      </h1>
       <p v-if="birthday" class="birthday-wish">今天可以不厉害，但一定要开心。</p>
-      <RouterLink class="btn welcome-button" to="/study"><Timer :size="17" /> 开始专注 <ArrowRight :size="16" /></RouterLink>
+      <RouterLink class="btn home-greeting-action" to="/study"><Timer :size="17" aria-hidden="true" /> 开始专注 <ArrowRight :size="16" aria-hidden="true" /></RouterLink>
     </div>
     <button v-if="birthday" type="button" class="icon-btn birthday-dismiss" aria-label="关闭今天的生日问候"
       title="关闭今天的生日问候" @click="emit('dismiss')"><X :size="18" /></button>
@@ -23,13 +25,40 @@ const emit = defineEmits(['dismiss'])
 </template>
 
 <style scoped>
-.welcome-birthday::before {
-  background: linear-gradient(100deg,rgb(63 45 55 / 92%),rgb(91 68 70 / 48%) 65%,rgb(148 111 87 / 14%));
+.home-observatory {
+  position:relative;
+  isolation:isolate;
+  min-height:clamp(228px,26vw,300px);
+  display:grid;
+  align-items:start;
+  overflow:hidden;
+  border-radius:24px;
+  padding:clamp(22px,3.7vw,48px);
+  color:#fdf4ed;
+  background:#20192d;
+  background-image:linear-gradient(90deg,#1c152bd9 3%,#1c152b80 42%,transparent 75%),var(--sky-art);
+  background-size:cover;
+  background-position:72% 51%;
+  box-shadow:0 13px 28px #281b3829;
 }
-.welcome-birthday .welcome-inner { position: relative; z-index: 1; padding-inline-end: clamp(3.4rem,8vw,5rem); }
-.birthday-wish { margin: -.2rem 0 .86rem; color: #f1e2df; font-size: .93rem; overflow-wrap: anywhere; }
-.birthday-dismiss { position: absolute; z-index: 2; top: .55rem; right: .55rem; min-width: 44px; min-height: 44px; color: #f1e2df; }
-.welcome-inner h1 { overflow-wrap: anywhere; }
+.home-greeting-copy { position:relative; min-width:0; width:min(100%,38rem); }
+.home-greeting-date { display:flex; align-items:center; gap:7px; white-space:nowrap; color:#f1dcce; font-size:13px; letter-spacing:.04em; }
+.home-greeting-copy h1 {
+  display:flex; align-items:baseline; column-gap:.13em; margin:10px 0 16px;
+  font:650 clamp(24px,6.3vw,48px)/1.25 var(--serif); letter-spacing:.015em;
+  white-space:nowrap; text-shadow:0 3px 18px #180b29c0;
+}
+.home-greeting-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.home-greeting-action { min-height:45px; padding-inline:14px; gap:8px; border-radius:10px; background:#f6e4cf; color:#2c2036; white-space:nowrap; }
+.home-greeting-action:hover { background:#fff0e1; }
+.home-greeting-action:focus-visible,.birthday-dismiss:focus-visible { outline-color:#f6dcb9; }
+.birthday-wish { margin:-8px 0 9px; color:#f5e2d4; font-size:13px; overflow-wrap:anywhere; }
+.birthday-dismiss { position:absolute; z-index:2; top:8px; right:8px; min-width:44px; min-height:44px; color:#fff2eb; background:#1a132ca6; }
+@media(max-width:580px) {
+  .home-observatory { min-height:clamp(205px,60vw,258px); background-position:71% 52%; border-radius:20px;
+    background-image:linear-gradient(100deg,#1b1329d9,transparent 92%),linear-gradient(180deg,#19112652,transparent 76%),var(--sky-art); }
+  .welcome-birthday .home-greeting-date { margin-inline-end:40px; }
+}
 
 .birthday-sky {
   position: absolute;
