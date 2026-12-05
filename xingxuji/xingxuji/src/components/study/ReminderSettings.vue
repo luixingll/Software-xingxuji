@@ -1,5 +1,5 @@
 <script setup>
-import { onDeactivated, ref, useId } from 'vue'
+import { onDeactivated, ref, useId, watch } from 'vue'
 import { isNativeApp } from '../../utils/platform.ts'
 import { backgroundTimerSupported, clearOngoingTimer, requestTimerNotificationPermission } from '../../utils/nativeNotifications.js'
 import { Bell, Vibrate, Volume2 } from 'lucide-vue-next'
@@ -26,6 +26,8 @@ const levels = [
   { label: '中', volume: 50 },
   { label: '大', volume: 75 },
 ]
+
+watch(() => props.feedback.settings.volume, () => { previewMessage.value = '' })
 
 function open() {
   previewMessage.value = ''
