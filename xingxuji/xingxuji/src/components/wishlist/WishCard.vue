@@ -1,4 +1,5 @@
 <script setup>
+import CategoryLabel from '../records/CategoryLabel.vue'
 import { formatDate } from '../../utils/chinadate.js'
 import { computed } from 'vue'
 import { Stamp } from 'lucide-vue-next'
@@ -18,7 +19,7 @@ const photos = computed(() => props.wish.latestPhotos ?? [])
       <WishPhotos :photos="cover" cover class="wish-card-interactive wish-card-cover" />
       <div class="min-w-0 grid gap-2">
         <header class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="wish-category">{{ wish.category }}</span>
+          <CategoryLabel module="wish" :record="wish" class="tag"/>
           <span v-if="wish.status === 'fulfilled'" class="wish-stamp"><Stamp :size="14" aria-hidden="true" /> 已实现</span>
         </header>
         <button type="button" class="wish-card-link wish-touch" :aria-label="`查看愿望 · ${wish.title}`" @click="emit('view', wish)">

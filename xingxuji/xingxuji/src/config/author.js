@@ -13,7 +13,7 @@ export const author = Object.freeze({
   wechat: 'gang_chat',
   repositoryUrl: 'https://github.com/luixingll/Software-xingxuji',
   emailSubject: '星序集 问题反馈',
-  updatedOn: '2026-12-05',
+  updatedOn: '2026-12-10',
   feedbackHeading: '遇到问题？按这个格式告诉我，我修得更快',
   dataNote: '数据归属你自己，可随时在设置中导出',
 })

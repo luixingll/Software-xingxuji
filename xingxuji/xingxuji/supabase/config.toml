@@ -34,3 +34,9 @@ verify_jwt = false
 [functions.imagekit-photos]
 verify_jwt = false
 
+
+[functions.book-lookup]
+verify_jwt = false
+
+[functions.screen-lookup]
+verify_jwt = false

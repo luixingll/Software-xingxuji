@@ -17,7 +17,7 @@ export function diaryWeekday(day) {
 }
 
 export function diaryDraft(row = {}) {
-  return { title: row.title ?? '', content: row.content ?? '', mood: row.mood ?? null, weather: row.weather ?? null,
+  return { category_id:row.category_id ?? null,title: row.title ?? '', content: row.content ?? '', mood: row.mood ?? null, weather: row.weather ?? null,
     tags: [...(row.tags ?? [])], is_private: row.is_private ?? true, images: normalizePhotoImages(row.images),
     calendar_date: row.calendar_date ?? null }
 }
@@ -105,13 +105,13 @@ export function diaryMarkdown(content) {
   return blocks
 }
 
-export function localDiaryOverview(rows, { today, month, term, filter, page, archivePage }) {
+export function localDiaryOverview(rows, { today, month, term, filter, page, archivePage,categoryId,dateFrom,dateTo }) {
   const active = rows.filter(row => !row.is_archived)
   const activeDates = new Set(active.map(row => row.entry_date))
   let streak = 0
   for (let day = today; activeDates.has(day); day = localDate(shiftDays(parseDate(day), -1))) streak++
   const query = term.toLowerCase()
-  const matches = rows.filter(row => (filter !== 'photos' || row.images.length) && (filter !== 'tags' || row.tags.length)
+  const matches = rows.filter(row => (!categoryId||row.category_id===categoryId)&&(!dateFrom||row.entry_date>=dateFrom)&&(!dateTo||row.entry_date<=dateTo)&& (filter !== 'photos' || row.images.length) && (filter !== 'tags' || row.tags.length)
     && (!query || (row.title ?? '').toLowerCase().includes(query) || row.content.toLowerCase().includes(query)))
     .sort((a, b) => b.entry_date.localeCompare(a.entry_date))
 

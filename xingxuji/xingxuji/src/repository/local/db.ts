@@ -3,6 +3,9 @@ import schema from './migrations/001_archive.sql?raw'
 import wanxiangSchema from './migrations/002_wanxiang.sql?raw'
 import essaySchema from './migrations/003_essay.sql?raw'
 import performanceSchema from './migrations/004_performance.sql?raw'
+import categorySchema from './migrations/005_categories.sql?raw'
+import movieStatusMigration from './migrations/006_movie_status.sql?raw'
+import metadataCacheMigration from './migrations/007_media_metadata.sql?raw'
 import { archiveFiles, lockBrowserArchive } from './platformFiles'
 export async function memoryDatabase(bytes?: Uint8Array) {
   return (await import('./sqliteMemory')).memoryDatabase(bytes)
@@ -147,7 +150,7 @@ export function openArchiveDb(): Promise<ArchiveDb> {
       : appStore.platform.native ? await mobileDb()
         : await portableDb()
     const migrate = async () => {
-      for (const [key,migration] of [['wanxiang_fields',wanxiangSchema],['essay_table',essaySchema],['performance_indexes',performanceSchema]]) {
+      for (const [key,migration] of [['wanxiang_fields',wanxiangSchema],['essay_table',essaySchema],['performance_indexes',performanceSchema],['category_catalog',categorySchema],['movie_status_cleanup',movieStatusMigration],['media_metadata_cache',metadataCacheMigration]]) {
         const applied = await backend.select('SELECT value FROM archive_meta WHERE key=?',[key])
         if (!applied.length) await backend.batch(migration.split(';').map(sql=>sql.trim())
           .filter(Boolean).map(sql=>({sql:sql+';',params:[]})))

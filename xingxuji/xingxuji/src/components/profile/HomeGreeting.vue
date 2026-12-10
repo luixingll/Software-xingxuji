@@ -55,8 +55,11 @@ const emit = defineEmits(['dismiss'])
 .birthday-wish { margin:-8px 0 9px; color:#f5e2d4; font-size:13px; overflow-wrap:anywhere; }
 .birthday-dismiss { position:absolute; z-index:2; top:8px; right:8px; min-width:44px; min-height:44px; color:#fff2eb; background:#1a132ca6; }
 @media(max-width:580px) {
-  .home-observatory { min-height:clamp(205px,60vw,258px); background-position:71% 52%; border-radius:20px;
+  .home-observatory { min-height:clamp(164px,45vw,214px); align-items:center; padding:18px clamp(16px,5vw,24px);
+    background-position:71% 47%; border-radius:20px;
     background-image:linear-gradient(100deg,#1b1329d9,transparent 92%),linear-gradient(180deg,#19112652,transparent 76%),var(--sky-art); }
+  .home-greeting-copy h1 { margin-block:8px 12px; }
+  .home-greeting-action { min-height:42px; }
   .welcome-birthday .home-greeting-date { margin-inline-end:40px; }
 }
 

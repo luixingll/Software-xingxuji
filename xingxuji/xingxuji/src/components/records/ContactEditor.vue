@@ -1,8 +1,11 @@
 <script setup>
+import CategoryRow from '../records/CategoryRow.vue'
+import {categoryFor} from '../../lib/categories.js'
+
 import { computed, reactive, ref } from 'vue'
 import { ContactRound } from 'lucide-vue-next'
 import EditSheet from '../EditSheet.vue'
-import { contactRelations, saveContact } from '../../repository/contactDirectory.ts'
+import { saveContact } from '../../repository/contactDirectory.ts'
 import { recordPhotoImages } from '../../lib/photoRecords.js'
 import DatePickerWithCalendar from '../DatePickerWithCalendar.vue'
 import PhotoUploader from './PhotoUploader.vue'
@@ -15,7 +18,7 @@ const emit = defineEmits(['close','saved'])
 const row = props.contact
 const id = row?.id ?? crypto.randomUUID()
 const initial = recordPhotoImages(row)
-const draft = reactive({ name:row?.name??'',nickname:row?.nickname??'',relation:row?.relation??'friend',
+const draft = reactive({ category_id:categoryFor('contact',row), name:row?.name??'',nickname:row?.nickname??'',relation:row?.relation??'friend',
   birthday:row?.birthday??'',birthday_calendar:row?.birthday_calendar??null,birthday_sync:row?.birthday_sync??false,
   phone:row?.phone??'',address:row?.address??'',note:row?.note??'',is_archived:row?.is_archived??false,
   local_details:localContactDetails(row?.local_details) })
@@ -56,17 +59,12 @@ async function save() {
 
 <template>
   <EditSheet :title="contact ? '编辑好友' : '添加好友'" caption="好友录" :icon="ContactRound" :locked="blocked" @close="close" @submit="save">
+    <CategoryRow module="contact" v-model="draft.category_id" />
       <div class="edit-sheet-section edit-sheet-grid">
         <label class="grid gap-1 edit-sheet-wide">姓名<input v-model="draft.name" class="field min-h-11" maxlength="40" required /></label>
         <label class="grid gap-1">别名<input v-model="draft.nickname" class="field min-h-11" maxlength="40" /></label>
         <label v-if="appStore.localArchive" class="grid gap-1">认识于<input v-model="draft.local_details.metOn" class="field" type="date" /></label>
-        <fieldset class="edit-sheet-wide">
-          <legend>关系</legend>
-          <div class="edit-choice-row">
-            <button v-for="(label,key) in contactRelations" :key="key" type="button" class="edit-choice"
-              :aria-pressed="draft.relation===key" @click="draft.relation=key">{{ label }}</button>
-          </div>
-        </fieldset>
+        
         <label class="grid gap-1">联系方式<input v-model="draft.phone" class="field min-h-11" type="tel" maxlength="80" /></label>
         <label class="grid gap-1">地址<input v-model="draft.address" class="field min-h-11" maxlength="200" /></label>
       </div>
@@ -84,7 +82,8 @@ async function save() {
       <label v-if="draft.birthday" class="flex gap-2 items-center min-h-11">
         <input v-model="draft.birthday_sync" type="checkbox" /> 同步到重要日
       </label>
-      <label class="grid gap-1">标签<input v-model="tags" class="field min-h-11" placeholder="用逗号分隔" /></label>
+
+        <label class="grid gap-1">标签<input v-model="tags" class="field min-h-11" placeholder="用逗号分隔" /></label>
       <label class="grid gap-1">备注<textarea v-model="draft.note" class="field" rows="3" maxlength="3000" /></label>
       </div>
       <PhotoUploader ref="avatar" kind="contact" :record-id="id" :images="initial" :limit="1" heading="好友头像" @busy="uploading=$event" />

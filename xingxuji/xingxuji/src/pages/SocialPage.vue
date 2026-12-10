@@ -1,6 +1,9 @@
 <script setup>
+import FilterBar from '../components/records/FilterBar.vue'
+import FilterEmpty from '../components/records/FilterEmpty.vue'
+import {useFilterStore,filterRange} from '../stores/useFilterStore.js'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { Plus, UsersRound, X } from 'lucide-vue-next'
+import { Plus, UsersRound } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
 import PagedFeed from '../components/PagedFeed.vue'
@@ -8,29 +11,20 @@ import LoadState from '../components/LoadState.vue'
 import SocialCard from '../components/records/SocialCard.vue'
 import SocialEditor from '../components/records/SocialEditor.vue'
 import ContactDirectory from '../components/records/ContactDirectory.vue'
-import RecordDateFilter from '../components/records/RecordDateFilter.vue'
-import { wanxiangRange } from '../lib/wanxiang.js'
 import { localDate } from '../lib/dates.js'
 import { startTaskClock } from '../lib/taskClock.js'
-import { socialTypes } from '../lib/socialRecords.js'
-import { deleteSocialRecord, readSocialRecord, setSocialArchived, socialOverview, socialTypeCounts, subscribeEntries } from '../repository/index.ts'
+import { deleteSocialRecord, readSocialRecord, setSocialArchived, socialOverview, subscribeEntries } from '../repository/index.ts'
 import '../components/records/recordTheme.css'
 
+const selectionFilter=useFilterStore('social').state
 const route = useRoute()
 const router = useRouter()
 const listRoute = { name:'social', params:{id:''} }
 const id = computed(() => route.params.id || '')
 const directory = computed(() => !id.value && route.query.tab === 'contacts')
-const type = ref('')
-const person = ref('')
-const archived = ref(false)
-const today = ref(localDate())
-const period = ref('month')
-const month = ref('')
-const range = computed(() => wanxiangRange(period.value, month.value, today.value))
-const filters = computed(() => ({ person:person.value, archived:archived.value, ...range.value }))
-const types = { '':'全部类型', ...socialTypes }
-const counts = shallowRef({})
+const person=ref('')
+const today=ref(localDate())
+const filters=computed(()=>({...filterRange(selectionFilter,today.value),categoryId:selectionFilter.categoryId,archived:Boolean(selectionFilter.archived),person:person.value}))
 const result = shallowRef(null)
 const detail = shallowRef(null)
 const loading = ref(true)
@@ -45,15 +39,7 @@ let queryVersion = 0
 let unsubscribe
 let stopClock
 
-const loadNext = page => socialOverview({ ...filters.value, type:type.value, date:today.value, page })
-
-function typeCount(value) {
-  return value ? counts.value[value] ?? 0 : Object.values(counts.value).reduce((sum, count) => sum + count, 0)
-}
-
-function selectType(value) {
-  type.value = value
-}
+const loadNext = page => socialOverview({ ...filters.value, date:today.value, page })
 
 async function refresh(background = false) {
   const version = ++queryVersion
@@ -68,10 +54,8 @@ async function refresh(background = false) {
       const row = await readSocialRecord(id.value)
       if (version === queryVersion) detail.value = row
     } else {
-      const [next, totals] = await Promise.all([loadNext(1), socialTypeCounts(filters.value)])
-      if (version === queryVersion) {
-        result.value = next
-        counts.value = totals
+      const next=await loadNext(1)
+      if(version===queryVersion){result.value=next
       }
     }
   } catch (cause) {
@@ -83,17 +67,14 @@ async function refresh(background = false) {
 
 onMounted(() => {
   stopClock = startTaskClock(() => { today.value = localDate() })
-  watch([type, filters, id, directory], () => refresh(), { immediate:true })
+  watch([filters, id, directory], () => refresh(), { immediate:true })
   unsubscribe = subscribeEntries(() => { if (!busy.value) void refresh(true) })
 })
 onBeforeUnmount(() => { unsubscribe?.(); stopClock?.(); queryVersion++ })
 
 function choosePerson(name) {
   person.value = name
-  type.value = ''
-  period.value = 'all'
-  month.value = ''
-  if (id.value) void router.push(listRoute)
+  if (id.value) void router.replace(listRoute)
 }
 
 function openEditor(row = null) {
@@ -101,15 +82,6 @@ function openEditor(row = null) {
 }
 
 function saved(row) {
-  if (!editing.value?.row) {
-    archived.value = false
-    if (type.value && type.value !== row.type) type.value = ''
-    if (person.value && !row.people.includes(person.value)) person.value = ''
-    if (range.value.dateFrom && row.record_date < range.value.dateFrom || range.value.dateTo && row.record_date > range.value.dateTo) {
-      period.value = 'all'
-      month.value = ''
-    }
-  }
   editing.value = null
   message.value = row.photoCleanupPending ? '情谊记录已保存，照片清理待重试。' : '情谊记录已保存。'
   void refresh(true)
@@ -167,22 +139,16 @@ async function confirmDelete() {
     </PageHeader>
 
     <nav v-if="!id" class="peek-switch" aria-label="人间留味视图">
-      <RouterLink :to="listRoute" :aria-current="directory?undefined:'page'">记录</RouterLink>
-      <RouterLink :to="{...listRoute, query:{tab:'contacts'}}" :aria-current="directory?'page':undefined">好友录</RouterLink>
+      <RouterLink replace :to="listRoute" :aria-current="directory?undefined:'page'">记录</RouterLink>
+      <RouterLink replace :to="{...listRoute, query:{tab:'contacts'}}" :aria-current="directory?'page':undefined">好友录</RouterLink>
     </nav>
     <ContactDirectory v-if="directory" />
     <template v-else>
       <template v-if="!id">
-        <RecordDateFilter v-model:period="period" v-model:month="month">
-          <span class="muted text-xs shrink-0">归档</span>
-          <button v-for="arch in [false,true]" :key="String(arch)" class="pill" type="button" :aria-pressed="archived===arch"
-            @click="archived=arch">{{ arch?'已归档':'未归档' }}</button>
-          <button v-for="(label,value) in types" :key="value" class="pill" type="button" :aria-pressed="type===value"
-            @click="selectType(value)">{{ label === '全部类型' ? '全部' : label }}<span v-if="!loading&&!error">{{ typeCount(value) }}</span></button>
-          <button v-if="person" type="button" class="pill" :aria-label="`清除参与人筛选 ${person}`" @click="person=''">{{ person }} <X :size="12" /></button>
-        </RecordDateFilter>
+        <FilterBar module="social"/><button v-if="person" class="pill" type="button" @click="person=''">{{person}} ×</button>
       </template>
 
+      <p v-if="!id && result && !loading && !error" class="muted text-sm tabular-nums" aria-label="记录统计">符合条件 {{ result.total }} 条</p>
       <p v-if="message" class="muted" role="status">{{ message }}</p>
       <p v-if="mutationError && !deleting" class="status-error" role="alert">{{ mutationError }}</p>
       <LoadState v-if="loading" state="loading" />
@@ -192,8 +158,8 @@ async function confirmDelete() {
         <LoadState v-else state="empty" message="找不到这条情谊记录。" />
       </template>
       <template v-else-if="result">
-        <h2 v-if="result.total" class="text-sm font-semibold tabular-nums">记录 · {{ result.total }} 条</h2>
-        <LoadState v-if="!result.total" state="empty" :message="archived ? '暂无符合条件的已归档情谊记录。' : '暂无符合条件的情谊记录。'" />
+        
+        <FilterEmpty v-if="!result.total" module="social" @clear="person=''"/>
         <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="result.rows" :total="result.total" :load-page="loadNext">
           <template #default="{ row }">
             <SocialCard v-memo="[row.id, row.updated_at, busy]" :record="row" :busy="busy"

@@ -327,6 +327,7 @@ const pendingImageKitPhoto = photo => Boolean(imageKitPhotoId(photo?.path) && !i
 function stripLocalMedia(table: ModuleName, row: StoredRow) {
   const data = parseRow(row)
   delete data.local_details
+  delete data.category_id
   if (table === 'profiles') {
     delete data.avatar_url
     delete data.avatar_file_id
@@ -385,8 +386,10 @@ function incomingData(table: ModuleName, payload: Entity, local?: StoredRow) {
     result.cover_path = `demo/${id}/${filename}`
     if (!imageKitPhotoId(result.cover_path)) result.cover_url = null
   }
+  delete result.category_id
   if (local && !local.deleted_at) {
     const previous = parseRow(local)
+    if (Object.hasOwn(previous,'category_id')) result.category_id = previous.category_id
     if (previous.local_details) result.local_details = previous.local_details
     const preserve = (incoming, saved) => {
       const pending = Array.isArray(saved) ? saved.filter(pendingImageKitPhoto) : []

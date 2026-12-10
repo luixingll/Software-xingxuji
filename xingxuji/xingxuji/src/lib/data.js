@@ -20,6 +20,7 @@ import { exportLocalPhotoFiles, restoreLocalPhotoFiles } from './localPhotoBacku
 import { localTaskMarks, localTaskPage, normalizeTask, priorities, refreshLinkedStudy } from './taskRecords.js'
 import { importantDayFields, importantDayTypes, sortImportantDays } from './importantDays.js'
 import { dateFields, nextOccurrence } from '../utils/chinadate.js'
+import { categoryField, matchesCategory } from './categories.js'
 import { cleanSocialRecord, demoSocialOverview, socialTypes } from './socialRecords.js'
 import { recordStatus } from './wanxiang.js'
 import { diaryStorageKey, localDiaryActivity } from './diaryData.js'
@@ -29,6 +30,7 @@ import { notifyChanged, recordChangeEvent as events } from './recordChanges.js'
 import { normalizeReminderClock } from '../../supabase/functions/_shared/notify-rules.js'
 
 const entryFields = [
+  'category_id',
   'id', 'kind', 'title', 'record_date', 'end_date', 'duration_sec',
   'mode', 'planned_sec', 'is_completed', 'end_reason', 'is_archived', 'created_record_date',
   'status', 'notes', 'tags', 'parent_id', 'archived_at', 'created_at', 'updated_at', 'payload',
@@ -36,6 +38,7 @@ const entryFields = [
   'images', 'cover_url', 'poster_url', 'task_id',
 ]
 const userFields = [
+  'category_id',
   'id', 'kind', 'title', 'record_date', 'end_date', 'duration_sec', 'mode', 'planned_sec',
   'is_completed', 'end_reason', 'status', 'notes', 'tags', 'parent_id', 'payload',
 ]
@@ -209,16 +212,17 @@ function queryEntries(options, { start, size, count = false }) {
   const ascending = order === 'asc'
   if (Array.isArray(kind) && !kind.length) return { data: [], count: 0 }
 
-  if (localArchiveReady()) return sqliteEntryPage({ kind,dateFrom,dateTo,search,status,parentId,archived,ascending }, start,size)
+  if (localArchiveReady()) return sqliteEntryPage({ kind,categoryId:options.categoryId,dateFrom,dateTo,search,status,parentId,archived,ascending }, start,size)
   if (!supabase) {
     const term = search?.trim().toLowerCase()
     const matching = demoRows().filter(row => {
       const value = row[field]
       return (!kind || (Array.isArray(kind) ? kind.includes(row.kind) : row.kind === kind))
+        && matchesCategory(row.kind,row,options.categoryId)
         && row.is_archived === archived
         && (!dateFrom || (value && value >= dateFrom))
         && (!dateTo || (value && value <= dateTo))
-        && (!status || row.status === status)
+        && (!status || (recordStatus(row.kind,row.status) ?? row.status) === status)
         && (!parentId || row.parent_id === parentId)
         && (!term || `${row.title} ${row.notes} ${JSON.stringify(row.payload)}`.toLowerCase().includes(term))
     })
@@ -233,6 +237,7 @@ function queryEntries(options, { start, size, count = false }) {
   query = query.eq('is_archived', archived)
   if (dateFrom) query = query.gte(field, dateFrom)
   if (dateTo) query = query.lte(field, dateTo)
+  if (options.categoryId) query=query.eq('category_id',options.categoryId)
   if (status) query = query.eq('status', status)
   if (parentId) query = query.eq('parent_id', parentId)
   if (search?.trim()) {
@@ -300,11 +305,11 @@ export async function readEntry(id, kind) {
   return checkedResponse(await supabase.from('entries').select(entryFields.join(',')).eq('id', id).eq('kind', kind).maybeSingle())
 }
 
-export async function socialOverview({ date = localDate(), type = '', person = '', archived = false, monthOnly = false, dateFrom = null, dateTo = null, page = 1 } = {}) {
-  const options = { date, type, person, archived, monthOnly, dateFrom, dateTo, page }
+export async function socialOverview({ date = localDate(), type = '', person = '', archived = false, monthOnly = false, categoryId=null,dateFrom = null, dateTo = null, page = 1 } = {}) {
+  const options = { date, type, person, archived,categoryId,monthOnly, dateFrom, dateTo, page }
   if (localArchiveReady()) return sqliteSocialOverview(options)
-  if (!supabase) return demoSocialOverview(demoRows(), options, RECORD_PAGE_SIZE)
-  return checkedResponse(await supabase.rpc('social_overview_period', {
+  if (!supabase) return demoSocialOverview(demoRows().filter(row=>matchesCategory('social',row,categoryId)), options, RECORD_PAGE_SIZE)
+  return checkedResponse(await supabase.rpc('social_overview_filtered', { p_category_id:categoryId,
     p_today: date, p_type: type || null, p_person: person || null, p_archived: archived, p_month_only: monthOnly, p_page: page,
     p_from:dateFrom,p_to:dateTo,
   }))
@@ -354,7 +359,7 @@ export async function socialPeople(search = '') {
 
 export async function saveSocialRecord(input, create = false) {
   const { id } = input
-  const clean = cleanSocialRecord(input)
+  const clean = {...cleanSocialRecord(input),...categoryField(input)}
   if (typeof input.is_archived === 'boolean') clean.is_archived = input.is_archived
   if (supabase) {
     const table = supabase.from('social_record')
@@ -763,14 +768,16 @@ export async function exerciseStatistics(month) {
   return demoExerciseStats(demoRows(), month)
 }
 
-export async function recordModuleOverview(kind, {dateFrom,dateTo}, monthly, archived) {
-  if (supabase) return checkedResponse(await supabase.rpc('wanxiang_module_overview',{
-    p_kind:kind,p_from:dateFrom,p_to:dateTo,p_monthly:monthly,p_archived:archived,
+export async function recordModuleOverview(kind, filters, monthly, archived) {
+  const {dateFrom,dateTo,status=null,categoryId=null} = filters
+  if (supabase) return checkedResponse(await supabase.rpc('wanxiang_filtered_overview',{
+    p_kind:kind,p_from:dateFrom,p_to:dateTo,p_monthly:monthly,p_archived:archived,p_status:status,p_category_id:categoryId,
   }))
-  if (localArchiveReady()) return sqliteRecordModuleOverview(kind,dateFrom,dateTo,monthly,archived)
+  if (localArchiveReady()) return sqliteRecordModuleOverview(kind,filters,monthly,archived)
   const summary={ counts:{},count:0,durationSec:0,distance:0,calories:0,buckets:[] }
   const buckets=new Map()
   for (const row of demoRows().filter(row=>row.kind===kind && row.is_archived===archived &&
+    matchesCategory(kind,row,categoryId) && (!status||recordStatus(kind,row.status)===status) &&
     (!dateFrom||row.record_date>=dateFrom)&&(!dateTo||row.record_date<=dateTo))) {
     const state=recordStatus(kind,row.status)
     if (state) summary.counts[state]=(summary.counts[state]??0)+1

@@ -87,10 +87,12 @@ let warmedFor
 let cancelWarmup
 router.beforeEach(createStartupGuard(ready, () => Boolean(cloudUser.value), () => cloudBound.value))
 router.beforeEach(to => {
+  if (to.name==='habits-archived') to.meta.backTo={name:'habits'}
   if (to.name === 'diary' && to.query.day || to.name === 'wishlist' && to.query.wish) {
     const { day, wish, ...query } = to.query
     to.meta.backTo = { name:to.name, query }
   }
+  if(to.name==='social' && to.query.contact){to.meta.backTo={name:'social',params:{id:''},query:{tab:'contacts'}};return}
   if (to.meta.section !== 'records' || to.name === 'records') return
   to.meta.title = recordSectionTitle(to.params.kind, to.meta.title)
   to.meta.backTo = to.name === 'record-photo-detail' ? { name:'record-detail', params:{ kind:to.params.kind } }

@@ -1,12 +1,14 @@
 <script setup>
-import { optimisticUpdate } from '../lib/optimisticUpdate.js'
+import {warmOwnedMetadata} from '../repository/mediaMetadata.js'
+import FilterBar from '../components/records/FilterBar.vue'
+import FilterEmpty from '../components/records/FilterEmpty.vue'
+import {useFilterStore,filterRange} from '../stores/useFilterStore.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { Activity, BookCheck, Bookmark, BookOpenText, CalendarDays, Check, Film, Flame, MapPinCheck, MapPinned, Plus, Route, Star, Timer } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import ChartPanel from '../components/LazyChartPanel.js'
-import RecordDateFilter from '../components/records/RecordDateFilter.vue'
 import PageHeader from '../components/PageHeader.vue'
 import RecordCard from '../components/records/RecordCard.vue'
 import RecordEditor from '../components/records/RecordEditor.vue'
@@ -14,7 +16,7 @@ import RecordStatCard from '../components/records/RecordStatCard.vue'
 import { recordKinds } from '../components/records/recordKinds.js'
 import { RECORD_PAGE_SIZE, deleteEntry, listEntries, recordModuleOverview, readEntry, setArchived, subscribeEntries } from '../repository/index.ts'
 import { localDate } from '../lib/dates.js'
-import { recordStatuses, wanxiangRange } from '../lib/wanxiang.js'
+import { recordStatuses } from '../lib/wanxiang.js'
 import { startTaskClock } from '../lib/taskClock.js'
 import { formatDuration } from '../utils/format.js'
 
@@ -35,14 +37,14 @@ const exerciseMetrics = computed(() => [
 const detailId = computed(() => route.params.id)
 const definition = computed(() => recordKinds[kind.value])
 const statuses = computed(() => recordStatuses[kind.value])
-const state = computed(() => Object.hasOwn(statuses.value ?? {}, route.query.status) ? route.query.status : '')
-const moduleRoute = computed(() => ({ name: 'record-detail', params: { kind: kind.value }, query: state.value ? { status:state.value } : {} }))
-const archive = ref('active')
+const selectionFilter=computed(()=>useFilterStore(kind.value).state)
+const state=computed(()=>selectionFilter.value.status)
+const archive=computed(()=>selectionFilter.value.archived?'archived':'active')
+const moduleRoute=computed(()=>({name:'record-detail',params:{kind:kind.value}}))
 const page = ref(1)
 const today = ref(localDate())
-const period = ref('month')
-const month = ref('')
-const range = computed(() => wanxiangRange(period.value,month.value,today.value))
+const period=computed(()=>selectionFilter.value.range)
+const range=computed(()=>({...filterRange(selectionFilter.value,today.value),categoryId:selectionFilter.value.categoryId}))
 const rows = shallowRef([])
 const total = ref(0)
 const lastPage = computed(() => Math.max(1, Math.ceil(total.value / RECORD_PAGE_SIZE)))
@@ -54,28 +56,22 @@ const editing = ref(null)
 const deleting = ref(null)
 const deleteDialog = ref()
 const mutating = ref(false)
-const summaryLoading = ref(false)
-const summaryError = ref('')
 const summary = ref(null)
 const statusMetrics = computed(() => Object.entries(statuses.value ?? {}).map(([key,label])=>({
   key,label,value:summary.value?.counts?.[key] ?? 0,
   icon:statusIcons[kind.value][key][0],unit:kind.value==='book'?'本':kind.value==='movie'?'部':'次',
 })))
 let listVersion = 0
-let summaryVersion = 0
 let stopSubscription
 
 let stopClock
 const monthly = computed(() => ['year','all'].includes(period.value))
 function chooseStatus(status) {
   page.value = 1
-  return router.push({ name:'record-detail', params:{kind:kind.value}, query:status?{status}:{} })
+  selectionFilter.value.status=status||null
 }
 
 watch(kind, () => {
-  archive.value = 'active'
-  period.value = 'month'
-  month.value = ''
   page.value = 1
   editing.value = null
   deleting.value = null
@@ -86,7 +82,8 @@ watch(kind, () => {
   total.value = 0
 }, { flush: 'sync' })
 
-const loadNext = number => listEntries({kind:kind.value,archive:archive.value,status:state.value,page:number,...range.value})
+const listFilters = computed(() => ({kind:kind.value,archive:archive.value,status:state.value,...range.value}))
+const loadNext = number => listEntries({...listFilters.value,page:number})
 
 async function loadRows({ background = false } = {}) {
   const version = ++listVersion
@@ -100,23 +97,23 @@ async function loadRows({ background = false } = {}) {
       if (version === listVersion) rows.value = row ? [row] : []
       return
     }
-    const result = await listEntries({
-      kind: kind.value,
-      archive: archive.value,
-      status: state.value,
-      page: page.value,
-      ...range.value,
-    })
+    const filters = listFilters.value
+    const [result, metrics] = await Promise.all([
+      listEntries({...filters,page:page.value}),
+      recordModuleOverview(filters.kind, filters, monthly.value, filters.archive==='archived'),
+    ])
     if (version !== listVersion) return
     total.value = result.total
     if (page.value > lastPage.value) {
       page.value = lastPage.value
       return
     }
+    summary.value = metrics
     rows.value = result.rows
   } catch (cause) {
     if (version === listVersion) {
       rows.value = []
+      summary.value = null
       pageError.value = cause.message || '无法加载记录，请重试。'
     }
   } finally {
@@ -124,30 +121,14 @@ async function loadRows({ background = false } = {}) {
   }
 }
 
-async function loadSummary({ background = false } = {}) {
-  const version = ++summaryVersion
-  summaryError.value = ''
-  if (!background) summary.value = null
-  if (detailId.value || (!statuses.value && kind.value !== 'exercise')) return
-  if (!background) summaryLoading.value = true
-  try {
-    const result = await recordModuleOverview(kind.value,range.value,monthly.value,archive.value==='archived')
-    if (version === summaryVersion) summary.value = result
-  } catch (cause) {
-    if (version === summaryVersion) summaryError.value = cause.message || '统计暂时无法加载。'
-  } finally {
-    if (version === summaryVersion) summaryLoading.value = false
-  }
-}
-
+watch(kind,value=>warmOwnedMetadata(value),{immediate:true})
 watch([state,archive,range], () => { page.value=1 }, {flush:'sync'})
 watch([kind, detailId, archive, state, range, page], () => loadRows(), { immediate: true })
-watch([kind, detailId, archive, range, monthly], () => loadSummary(), { immediate: true })
 onMounted(() => {
   stopClock=startTaskClock(() => { today.value=localDate() })
   stopSubscription = subscribeEntries(() => {
+    warmOwnedMetadata(kind.value)
     void loadRows({ background: true })
-    void loadSummary({ background: true })
   })
 })
 onUnmounted(() => { stopSubscription?.(); stopClock?.() })
@@ -159,16 +140,13 @@ function openEditor(entry = null) {
 }
 
 function saved(row) {
-  if (!editing.value?.entry) {
-    if (archive.value === 'archived') archive.value = 'active'
-    if (state.value && state.value!==row.status) void chooseStatus(row.status)
-  }
   editing.value = null
   const { dateFrom: start, dateTo: end } = range.value
   announcement.value = !detailId.value && ((start && row.record_date < start) || (end && row.record_date > end))
     ? '记录已保存。调整日期范围即可查看。'
     : '记录已保存。'
   if (row.photoCleanupPending) announcement.value += '照片清理将在联网后重试。'
+  if (row.metadataNotice) announcement.value += row.metadataNotice
 }
 
 function openDetails(entry) {
@@ -196,12 +174,11 @@ async function changeRecord(operation, message) {
 async function toggleArchive(entry) {
   if (mutating.value) return
   const archiveEntry = !entry.is_archived
-  const revert = optimisticUpdate(rows, rows.value.filter(row => row.id !== entry.id))
   const saved = await changeRecord(
     () => setArchived(entry.id, archiveEntry, entry.updated_at),
     archiveEntry ? '记录已归档。' : '记录已恢复。',
   )
-  if (!saved) revert()
+  if (saved) await loadRows({ background: true })
 }
 
 function confirmDelete(entry) {
@@ -219,9 +196,8 @@ function cancelDelete() {
 async function removeRecord() {
   const entry = deleting.value
   if (!entry) return
-  const revert = optimisticUpdate(rows, rows.value.filter(row => row.id !== entry.id))
   const removed = await changeRecord(() => deleteEntry(entry.id), '记录已删除。')
-  if (!removed) revert()
+  if (removed && !detailId.value) await loadRows({ background: true })
   if (removed && deleting.value?.id === entry.id) {
     cancelDelete()
     if (detailId.value) router.replace(moduleRoute.value)
@@ -239,21 +215,11 @@ async function removeRecord() {
       </template>
     </PageHeader>
 
-    <RecordDateFilter v-if="!detailId" v-model:period="period" v-model:month="month">
-      <span class="muted text-xs shrink-0">归档</span>
-      <button v-for="[key,label] in [['active','未归档'],['archived','已归档']]" :key="key" class="pill" type="button"
-        :aria-pressed="archive===key" @click="archive=key">{{ label }}</button>
-      <template v-if="kind==='movie'||kind==='trip'">
-        <button v-for="(label,key) in statuses" :key="key" class="pill" type="button" :aria-pressed="state===key"
-          @click="chooseStatus(state===key?'':key)">{{ label }}</button>
-      </template>
-    </RecordDateFilter>
+    <FilterBar v-if="!detailId" :module="kind"/>
 
-    <LoadState v-if="!detailId && summaryLoading" state="loading" />
-    <LoadState v-else-if="!detailId && summaryError" state="error" :message="summaryError" @retry="loadSummary()" />
-    <RecordStatCard v-else-if="!detailId && statuses" :items="statusMetrics" :variant="kind==='book'?'rows':'two'"
+    <RecordStatCard v-if="!detailId && !loading && !pageError && statuses && summary" :items="statusMetrics" :variant="kind==='book'?'rows':'two'"
       interactive :active="state" @select="chooseStatus(state===$event?'':$event)" />
-    <template v-else-if="!detailId && kind==='exercise' && summary">
+    <template v-else-if="!detailId && !loading && !pageError && kind==='exercise' && summary">
       <RecordStatCard :items="exerciseMetrics" variant="grid" />
       <details v-if="summary.count" class="panel exercise-trend">
         <summary>趋势</summary>
@@ -264,7 +230,7 @@ async function removeRecord() {
     <section class="history min-w-0" :aria-labelledby="detailId ? undefined : 'record-history-title'" :aria-busy="loading">
       <header v-if="!detailId" class="history-heading">
         <h2 id="record-history-title">{{ statuses?.[state] || (kind==='book'?'书目':`${definition.label}记录`) }}</h2>
-        <p v-if="!loading && !pageError" class="muted text-xs tabular-nums">共 {{ total }} {{ kind==='book'?'本':kind==='movie'?'部':'条' }}</p>
+        
       </header>
       <p v-if="announcement" class="record-announcement" role="status">{{ announcement }}</p>
       <p v-if="mutationError && !deleting" class="status-error" role="alert">{{ mutationError }}</p>
@@ -275,7 +241,7 @@ async function removeRecord() {
       </div>
       <div v-else-if="!rows.length" class="empty-state panel">
         <component :is="definition.icon" :size="26" aria-hidden="true" />
-        <p>{{ detailId ? '找不到这条记录。' : archive === 'archived' ? '所选日期内没有归档记录' : `没有符合筛选条件的${definition.label}记录` }}</p>
+        <p v-if="detailId">找不到这条记录。</p><FilterEmpty v-else :module="kind"/>
       </div>
       <template v-else>
         <PagedFeed tag="ol" row-tag="li" list-class="record-feed"

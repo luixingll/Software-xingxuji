@@ -1,9 +1,15 @@
 <script setup>
+import MetadataLookup from './MetadataLookup.vue'
+import { collectMetadata, fillMetadata } from '../../lib/mediaMetadataFields.js'
+import { metadataArtwork, submitMetadataSupplement } from '../../repository/mediaMetadata.js'
+import CategoryRow from '../records/CategoryRow.vue'
+import {categoryFor} from '../../lib/categories.js'
+
 import { useFormDraft } from '../../lib/useFormDraft.js'
-import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
-import { ChevronDown, Search, Star, StarHalf } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, watch, reactive, ref, useId } from 'vue'
+import { ChevronDown, Star, StarHalf } from 'lucide-vue-next'
 import EditSheet from '../EditSheet.vue'
-import { getRecord, saveEntry } from '../../repository/index.ts'
+import { saveEntry } from '../../repository/index.ts'
 import { localDate, minutesToSeconds, toDisplayMinutes } from '../../lib/dates.js'
 import { recordPhotoImages } from '../../repository/index.ts'
 import PhotoUploader from './PhotoUploader.vue'
@@ -13,7 +19,6 @@ import { recordKinds } from './recordKinds.js'
 import { photoHttpUrl } from '../../lib/photoRecords.js'
 import { cleanExpenses, recordStatus, recordStatuses, sameArtwork, travelExpenseTypes, travelTotal } from '../../lib/wanxiang.js'
 import { cleanMetadata, exerciseMinutes, metadataDraft, recordMetadata } from '../../lib/recordMetadata.js'
-import { searchRecords } from '../../lib/recordSearch.js'
 
 const props = defineProps({
   kind: { type: String, required: true },
@@ -25,6 +30,7 @@ const item = computed(() => recordKinds[props.kind])
 const titleId = useId()
 const original = props.entry
 const payload = original?.payload ?? {}
+const expensePresets = Object.entries(travelExpenseTypes).filter(([key])=>key!=='fare')
 const statusOptions = recordStatuses[props.kind]
 const hasArtwork = ['book','movie'].includes(props.kind)
 const galleryLimits = { book:9, exercise:6, movie:9, trip:12 }
@@ -40,7 +46,7 @@ const initialPhotos = storedPhotos.filter(photo=>!hasArtwork ||
   (!sameArtwork(photo,payload.artwork_file) && (photo.path || photo.url !== legacyArtwork)))
 const initialStatus = recordStatus(props.kind,original?.status ?? props.initialStatus)
 const textValue = (value) => typeof value === 'string' ? value : ''
-const draft = reactive({
+const draft = reactive({ category_id:categoryFor(props.kind,original),
   title: original?.title ?? '',
   date: initialStatus==='wishlist' ? (payload.plan_date ?? '') : (original?.record_date ?? localDate()),
   end: original?.end_date ?? '',
@@ -62,9 +68,10 @@ const draft = reactive({
   actors: (Array.isArray(payload.actors) ? payload.actors : []).join('、'),
   companions: textValue(payload.companions),
   itinerary: textValue(payload.itinerary),
-  expenses: (payload.expenses ?? []).map(row=>({category:row.category,amount:row.amount,note:textValue(row.note)})),
+  expenses: (payload.expenses ?? []).map(row=>({category:row.category,name:row.name || travelExpenseTypes[row.category],amount:row.amount,note:textValue(row.note)})),
   packing: (payload.packing_list ?? []).map(row=>({name:row.name,checked:Boolean(row.checked)})),
   metadata: metadataDraft(props.kind, payload),
+  lookupTouched: [...(Array.isArray(payload.metadata_touched)?payload.metadata_touched:[])],
   pagesRead: payload.pages_read ?? '',
   returnUnknown: Boolean(payload.return_unknown),
 })
@@ -75,19 +82,58 @@ const photoUploader = ref()
 const artworkUploader = ref()
 const galleryBusy = ref(false)
 const artworkBusy = ref(false)
-const photosBusy = computed(()=>galleryBusy.value||artworkBusy.value)
+const metadataBusy=ref(false)
+const metadataMessage=ref('')
+const supplement=ref(false)
+const photosBusy = computed(()=>galleryBusy.value||artworkBusy.value||metadataBusy.value)
+let applyingMetadata=false
+let coverRequest
+onBeforeUnmount(()=>coverRequest?.abort())
+
+if(hasArtwork){
+  const initial=collectMetadata(props.kind,draft)
+  const recorded=new Set(Array.isArray(payload.metadata_auto_fields)?payload.metadata_auto_fields:[])
+  for(const [key,value] of Object.entries(initial)){
+    if((Array.isArray(value)?value.length:Boolean(value))&&!recorded.has(key)&&!draft.lookupTouched.includes(key)){
+      draft.lookupTouched.push(key)
+    }
+  }
+  watch(()=>collectMetadata(props.kind,draft),(current,previous)=>{
+    if(applyingMetadata)return
+    for(const key of Object.keys(current)){
+      if(JSON.stringify(current[key])!==JSON.stringify(previous[key])&&!draft.lookupTouched.includes(key)){
+        draft.lookupTouched.push(key)
+      }
+    }
+  },{flush:'sync'})
+}
+
+function requestSupplement(){
+  supplement.value=true
+  titleInput.value?.focus()
+}
+
+async function selectMetadata(candidate,{local}) {
+  applyingMetadata=true
+  try{fillMetadata(props.kind,draft,candidate,new Set(draft.lookupTouched))}
+  finally{applyingMetadata=false}
+  metadataMessage.value='已补全可填写的字段。'
+  if(local||!artworkUploader.value?.canFillArtwork()||!(candidate.cover_source||candidate.poster_source))return
+  metadataBusy.value=true
+  coverRequest=new AbortController()
+  try {
+    const file=await metadataArtwork(props.kind,candidate,{signal:coverRequest.signal})
+    if(file && !(await artworkUploader.value?.fillArtwork(file))) metadataMessage.value='字段已补全，封面可在图片区重试上传。'
+  } catch {
+    if(!coverRequest.signal.aborted) metadataMessage.value='字段已补全，封面暂时无法下载，可手动添加。'
+  } finally {metadataBusy.value=false}
+}
 const wanted = computed(()=>props.kind==='movie'&&draft.status==='wishlist')
 const planned = computed(()=>props.kind==='trip'&&draft.status==='planned')
 const stateNotice = ref('')
 const error = ref('')
 const saving = ref(false)
 const closing = ref(false)
-const titleMatches = ref(null)
-const finding = ref(false)
-const lookupError = ref('')
-let lookupRequest = 0
-onBeforeUnmount(() => { lookupRequest++ })
-const exerciseTypes = ['跑步','骑行','健身','徒步','游泳']
 const minutesFromClock = computed(() => exerciseMinutes(draft.metadata.start_time,draft.metadata.end_time))
 const totalPages = computed(() => Number(draft.metadata.total_pages)||0)
 const readCount = computed(() => Math.min(totalPages.value,Math.max(0,Number(draft.pagesRead)||0)))
@@ -98,38 +144,6 @@ const movePace = computed(() => {
   return distance > 0 && time > 0 ? (time/distance).toFixed(1)+' 分／公里' : ''
 })
 const extraFields = computed(() => recordMetadata[props.kind].filter(field => !['total_pages','start_time','end_time'].includes(field.key)))
-
-async function lookupTitle() {
-  const term = draft.title.trim()
-  if (!term || finding.value) return
-  const request = ++lookupRequest
-  finding.value = true
-  lookupError.value = ''
-  try {
-    const rows = await searchRecords({term,kind:props.kind})
-    if (request === lookupRequest) titleMatches.value = rows.filter(row=>row.id!==original?.id).slice(0,5)
-  } catch {
-    if (request === lookupRequest) lookupError.value='暂时无法搜索档案。'
-  } finally { if (request === lookupRequest) finding.value=false }
-}
-async function fillFromRecord(row) {
-  const request = ++lookupRequest
-  finding.value = true
-  try {
-    const entry = await getRecord(row.id)
-    if (request !== lookupRequest || !entry) return
-    const prior = entry.payload ?? {}
-    draft.title = entry.title
-    for (const field of props.kind==='book' ? ['author','translator','publisher'] : ['director']) draft[field] = prior[field] ?? ''
-    if (props.kind === 'movie') draft.actors = (prior.actors ?? []).join('、')
-    const copy = metadataDraft(props.kind,prior)
-    for (const field of ['reread_count','rewatch_count','quote','quote_page']) if (Object.hasOwn(copy,field)) copy[field]=''
-    Object.assign(draft.metadata,copy)
-    titleMatches.value = null
-  } catch {
-    if (request === lookupRequest) lookupError.value='暂时无法读取这条记录。'
-  } finally { if (request === lookupRequest) finding.value=false }
-}
 
 async function close() {
   if (saving.value || closing.value || photosBusy.value) return
@@ -167,6 +181,11 @@ function changeStatus(status) {
   }
 }
 
+function addExpense(category) {
+  const row={category,name:travelExpenseTypes[category],amount:'',note:''}
+  const last=draft.expenses.findIndex(item=>item.category==='other')
+  draft.expenses.splice(last<0||category==='other'?draft.expenses.length:last,0,row)
+}
 function entryPayload() {
   if (props.kind==='book') return {author:draft.author.trim(),translator:draft.translator.trim(),publisher:draft.publisher.trim(),
     progress:readingProgress.value,pages_read:totalPages.value && (draft.status==='finished' || draft.pagesRead!=='')
@@ -227,10 +246,15 @@ async function submit() {
       record_date: date,
       end_date: end,
       notes: planned.value ? '' : draft.notes.trim(),
+      category_id:draft.category_id,
       tags: [...new Set(draft.tags.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean))],
       status: draft.status,
       ...(props.kind === 'exercise' ? { duration_sec: exerciseDuration() } : {}),
       payload: { ...payload, ...cleanMetadata(props.kind,draft.metadata), ...entryPayload(),
+        ...(hasArtwork?{
+          metadata_touched:draft.lookupTouched,
+          metadata_auto_fields:Object.keys(collectMetadata(props.kind,draft)).filter(key=>!draft.lookupTouched.includes(key)),
+        }:{}),
         calendar_date: dateFields(date, draft.date ? draft.calendar : null),
         end_calendar_date: end ? dateFields(end, draft.endCalendar) : null },
     }
@@ -245,7 +269,14 @@ async function submit() {
     uploaders.forEach(uploader=>uploader.finishSave(true))
     dialog.value?.close()
     clearDraft()
-    emit('saved', row)
+    let metadataNotice=''
+    if(supplement.value && hasArtwork){
+      try {
+        await submitMetadataSupplement(props.kind,collectMetadata(props.kind,draft))
+        metadataNotice='补录已提交。'
+      } catch (cause) { metadataNotice='补录未提交。'+cause.message }
+    }
+    emit('saved',metadataNotice?{...row,metadataNotice}:row)
   } catch (cause) {
     uploaders.forEach(uploader=>uploader.finishSave(false))
     error.value = cause.message || '保存失败，请重试。'
@@ -258,29 +289,22 @@ async function submit() {
 <template>
   <EditSheet ref="dialog" :title="(entry ? '编辑' : '新增') + item.label + '记录'" :caption="item.name" :icon="item.icon"
     :locked="saving || closing || photosBusy" @close="close" @submit="submit">
+      <MetadataLookup v-if="hasArtwork" :kind="kind" :editing="Boolean(entry)" :record-id="recordId"
+        :busy="saving||closing||photosBusy" @select="selectMetadata" @manual="requestSupplement" />
+      <p v-if="metadataMessage" class="muted" role="status">{{ metadataMessage }}</p>
+      <label v-if="supplement" class="flex items-center gap-2">
+        <input v-model="supplement" type="checkbox"/> 保存时提交元数据补录
+      </label>
+      <CategoryRow v-if="!statusOptions" :module="kind" v-model="draft.category_id" />
       <div class="edit-sheet-section edit-sheet-grid">
         <div class="record-label full-width">
           <label :for="titleId">{{ item.titleLabel }}</label>
           <span class="record-title-field">
             <input :id="titleId" ref="titleInput" v-model="draft.title" class="field" required maxlength="300" :placeholder="item.titlePlaceholder" />
-            <button v-if="hasArtwork" type="button" class="btn btn-quiet" :disabled="!draft.title.trim() || finding" @click="lookupTitle">
-              <Search :size="15" aria-hidden="true" />{{ kind==='book' ? '搜索书名' : '搜索影片' }}
-            </button>
+            
           </span>
         </div>
-        <div v-if="titleMatches" class="full-width title-lookup">
-          <p class="muted">{{ titleMatches.length ? '选择已有记录，带入资料' : '档案里暂无匹配记录' }}</p>
-          <button v-for="row in titleMatches" :key="row.id" class="btn btn-quiet" type="button" :disabled="finding"
-            @click="fillFromRecord(row)">{{ row.title }}</button>
-        </div>
-        <p v-if="lookupError" role="alert" class="full-width status-error">{{ lookupError }}</p>
-        <fieldset v-if="kind==='exercise'" class="full-width rating-field">
-          <legend>常用运动</legend>
-          <div class="edit-choice-row">
-            <button v-for="name in exerciseTypes" :key="name" type="button" class="edit-choice"
-              :aria-pressed="draft.title===name" @click="draft.title=name">{{ name }}</button>
-          </div>
-        </fieldset>
+        
         <fieldset v-if="statusOptions" class="full-width rating-field">
           <legend>状态</legend>
           <div class="edit-choice-row">
@@ -288,6 +312,7 @@ async function submit() {
               :aria-pressed="draft.status === value" @click="changeStatus(value)">{{ label }}</button>
           </div>
         </fieldset>
+        <CategoryRow v-if="statusOptions" :module="kind" v-model="draft.category_id" />
         <label v-if="kind === 'book'" class="record-label">
           作者
           <input v-model="draft.author" class="field" maxlength="160" />
@@ -382,7 +407,7 @@ async function submit() {
           {{ wanted ? '期待点' : item.notesLabel }}
           <textarea v-model="draft.notes" class="field" rows="4" maxlength="10000"></textarea>
         </label>
-        <label v-if="!wanted && !planned" class="record-label full-width">
+        <label class="record-label full-width">
           标签
           <input v-model="draft.tags" class="field" maxlength="240" placeholder="多个标签用逗号或顿号分隔" />
         </label>
@@ -391,17 +416,16 @@ async function submit() {
       <p v-if="stateNotice" role="status" class="muted">{{ stateNotice }}</p>
       <fieldset v-if="kind==='trip'" class="edit-sheet-section">
         <legend>{{ planned ? '分项预算' : '分项花费' }}</legend>
+        <div class="edit-choice-row"><button v-for="[key,label] in expensePresets" :key="key" type="button" class="edit-choice" :title="key==='transport'?'机票、高铁或长途客车':label" @click="addExpense(key)">{{ label }}</button></div>
         <div v-for="(row,index) in draft.expenses" :key="index" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <select v-model="row.category" class="field" aria-label="花费类别">
-            <option v-for="(label,key) in travelExpenseTypes" :key="key" :value="key">{{ label }}</option>
-          </select>
+          <input v-model="row.name" class="field" maxlength="64" aria-label="分项名称" :placeholder="travelExpenseTypes[row.category]" />
           <input v-model="row.amount" class="field tabular-nums" type="number" min="0" max="9999999999" step="0.01" aria-label="金额（元）" placeholder="金额（元）" />
           <input v-model="row.note" class="field" maxlength="160" aria-label="花费备注" placeholder="备注（选填）" />
           <button type="button" class="btn btn-quiet" @click="draft.expenses.splice(index,1)">删除此项</button>
         </div>
         <div class="flex flex-wrap justify-between items-center gap-2">
-          <button type="button" class="btn btn-quiet" @click="draft.expenses.push({category:'hotel',amount:'',note:''})">添加分项</button>
-          <span class="tabular-nums">合计 ¥{{ travelTotal(draft.expenses).toFixed(2) }}</span>
+          
+          <span class="tabular-nums ml-auto text-right">合计 ¥{{ travelTotal(draft.expenses).toFixed(2) }}</span>
         </div>
       </fieldset>
       <fieldset v-if="planned" class="edit-sheet-section">

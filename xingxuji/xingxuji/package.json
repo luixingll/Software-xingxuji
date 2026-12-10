@@ -1,6 +1,6 @@
 {
   "name": "xingxuji",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -39,6 +39,7 @@
     "@tauri-apps/plugin-sql": "^2.6.0",
     "@vueuse/core": "^14.4.0",
     "@zip.js/zip.js": "^2.25.0",
+    "@zxing/browser": "0.1.5",
     "chart.js": "4.5.1",
     "llama-cpp-capacitor": "0.1.5",
     "lucide-vue-next": "0.577.0",

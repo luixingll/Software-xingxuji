@@ -1,4 +1,5 @@
 <script setup>
+import CategoryLabel from './CategoryLabel.vue'
 import { displayDate } from '../../utils/chinadate.js'
 import { computed } from 'vue'
 import { CalendarDays, Pencil, Star, StarHalf } from 'lucide-vue-next'
@@ -79,6 +80,7 @@ const dedupedGallery = computed(() => {
             <button v-if="!detail" class="record-card-open record-compact-title" type="button" @click="$emit('view')">{{ entry.title }}</button>
             <template v-else>{{ entry.title }}</template>
           </component>
+          <CategoryLabel :module="kind" :record="entry" class="tag"/>
           <span v-if="labels" class="tag">{{ labels[status] }}</span>
           <span v-if="detail && kind === 'movie' && payload.rewatch === true" class="tag">重看</span>
           <span v-if="entry.is_archived && detail" class="tag archived-tag">已归档</span>
@@ -149,9 +151,9 @@ const dedupedGallery = computed(() => {
       <RecordDetailSection v-if="kind==='trip' && payload.expenses?.length" :title="planned?'分项预算':'分项花费'">
         <ul class="expense-breakdown">
           <li v-for="(row,index) in payload.expenses" :key="index" class="tabular-nums">
-            <span>{{ travelExpenseTypes[row.category] }}<template v-if="row.note"> · {{ row.note }}</template></span>
+            <span>{{ row.name || travelExpenseTypes[row.category] }}<template v-if="row.note"> · {{ row.note }}</template></span>
             <strong>{{ money.format(row.amount) }}</strong>
-            <progress :value="Number(row.amount)" :max="expenseTotal || 1" :aria-label="travelExpenseTypes[row.category]"/>
+            <progress v-if="row.category!=='other'" :value="Number(row.amount)" :max="expenseTotal || 1" :aria-label="row.name || travelExpenseTypes[row.category]"/>
           </li>
         </ul>
       </RecordDetailSection>
@@ -182,7 +184,7 @@ const dedupedGallery = computed(() => {
     </template>
     <template v-else>
       <p v-if="!hasArtwork && (payload.itinerary || entry.notes)" class="record-prose record-card-excerpt">{{ payload.itinerary || entry.notes }}</p>
-      <PhotoGrid v-if="dedupedGallery.length" class="record-card-interactive" :images="dedupedGallery" preview :cols-desktop="kind === 'trip' ? 4 : 3" :max="Infinity"
+      <PhotoGrid v-if="dedupedGallery.length" class="record-card-interactive" :images="dedupedGallery" preview
         @image-error="refreshExpiredPhoto" />
     </template>
     <footer v-if="detail" class="detail-edit-bar">

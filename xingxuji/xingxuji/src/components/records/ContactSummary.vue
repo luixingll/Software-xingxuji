@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { contactRelations } from '../../repository/contactDirectory.ts'
+import CategoryLabel from './CategoryLabel.vue'
 import { formatDate } from '../../utils/chinadate.js'
 import { useRecordPhotos } from './useRecordPhotos.js'
 
@@ -27,7 +27,7 @@ const birthday=computed(()=>{
     <span class="min-w-0 flex-1 grid gap-1">
       <span class="flex items-center flex-wrap gap-2">
         <strong>{{ contact.name }}</strong><span v-if="contact.nickname" class="muted">{{ contact.nickname }}</span>
-        <span class="relation-label" :data-relation="contact.relation">{{ contactRelations[contact.relation] ?? '其他' }}</span>
+        <CategoryLabel module="contact" :record="contact" class="relation-label"/>
       </span>
       <span class="muted flex flex-wrap gap-x-3 text-sm tabular-nums">
         <span v-if="birthday">生日 {{ birthday }}</span><span v-if="contact.phone">{{ contact.phone }}</span>

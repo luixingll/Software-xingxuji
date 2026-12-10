@@ -1,4 +1,7 @@
 <script setup>
+import CategoryRow from '../records/CategoryRow.vue'
+import {categoryFor} from '../../lib/categories.js'
+
 import { computed, reactive, ref, toRefs } from 'vue'
 import { Feather } from 'lucide-vue-next'
 import EditSheet from '../EditSheet.vue'
@@ -15,7 +18,7 @@ const props=defineProps({row:Object})
 const emit=defineEmits(['close','saved'])
 const id=props.row?.id??crypto.randomUUID()
 const initialContent=props.row?.content??''
-const fields=reactive({ content:initialContent, title:props.row?.title !== essayTitle(initialContent) ? props.row?.title ?? '' : '',
+const fields=reactive({ category_id:categoryFor('essay',props.row), content:initialContent, title:props.row?.title !== essayTitle(initialContent) ? props.row?.title ?? '' : '',
   day:props.row?.record_date??localDate(), calendar:props.row?.calendar_date??null, tags:(props.row?.tags??[]).join('，') })
 const { content, title, day, calendar, tags }=toRefs(fields)
 const writing=ref(null)
@@ -43,7 +46,7 @@ async function submit() {
   try {
     const images=upload.value.beginSave()
     staged=true
-    const row=await saveEssay({id,title:title.value,content:content.value,record_date:day.value,calendar_date:calendar.value,images,
+    const row=await saveEssay({id,category_id:fields.category_id,title:title.value,content:content.value,record_date:day.value,calendar_date:calendar.value,images,
       tags:tags.value.split(/[,，、\n]/),expectedUpdatedAt:props.row?.updated_at},{create:!props.row})
     upload.value.finishSave(true)
     clearDraft()
@@ -57,6 +60,7 @@ async function submit() {
 
 <template>
   <EditSheet :title="row ? '编辑随笔' : '新增随笔'" :icon="Feather" :locked="pending||uploading" @close="close" @submit="submit">
+    <CategoryRow module="essay" v-model="fields.category_id" />
       <details class="edit-extra" :open="Boolean(title) || undefined">
         <summary>标题（选填）</summary>
         <label class="field mb-3">标题<input v-model="title" maxlength="36" placeholder="留空则取正文首句" /></label>
@@ -68,6 +72,7 @@ async function submit() {
       </div>
       <div class="edit-sheet-section">
         <DatePickerWithCalendar v-model="day" v-model:details="calendar" label="记录日期" required />
+
         <label class="field">标签<input v-model="tags" placeholder="用逗号分隔" /></label>
       </div>
       <PhotoUploader ref="upload" kind="essay" :record-id="id" :images="photos" :limit="9" heading="随笔照片"

@@ -1,3 +1,4 @@
+import {matchesCategory} from './categories.js'
 import { PAGE_SIZE } from './paging.js'
 import { localDate, parseDate } from './dates.js'
 import { normalizePhotoImages } from './photoRecords.js'
@@ -70,13 +71,14 @@ export function newestFirst(a, b) {
   return bTime - aTime || b.id.localeCompare(a.id)
 }
 
-export function localWishOverview(wishes, logs, today, category, pages) {
+export function localWishOverview(wishes, logs, today, category, pages,{categoryId,dateFrom,dateTo,status,archived}={}) {
   const categories = Object.fromEntries(wishCategories.map(name => [name, 0]))
   const grouped = {}
   const eligible = wishes.filter(canDrawWish)
   for (const wish of wishes) {
     categories[wish.category]++
-    if (category && wish.category !== category) continue
+    const day=wish.created_at?.slice(0,10)
+    if ((category && wish.category !== category)||!matchesCategory('wish',wish,categoryId)||(dateFrom&&day<dateFrom)||(dateTo&&day>dateTo)||(status&&wish.status!==status)||(archived!=null&&Boolean(wish.is_archived)!==archived)) continue
     const group = wishGroup(wish, today)
     const groupRows = grouped[group] ??= []
     groupRows.push(wish)

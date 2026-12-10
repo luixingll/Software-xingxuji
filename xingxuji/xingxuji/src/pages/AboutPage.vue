@@ -56,6 +56,10 @@ onBeforeUnmount(() => { action++; clearTimeout(toastTimer) })
         <p v-for="paragraph in author.introduction" :key="paragraph">{{ paragraph }}</p>
       </div>
 
+      <p class="muted text-sm">影视资料部分来自
+        <a class="text-button" href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a> 和 Bangumi。
+        This product uses the TMDB API but is not endorsed or certified by TMDB.
+      </p>
       <section class="author-section" aria-labelledby="author-contact">
         <h2 id="author-contact">联系方式</h2>
         <dl class="author-contacts">

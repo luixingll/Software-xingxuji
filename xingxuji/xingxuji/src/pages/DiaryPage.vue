@@ -1,4 +1,7 @@
 <script setup>
+import FilterBar from '../components/records/FilterBar.vue'
+import FilterEmpty from '../components/records/FilterEmpty.vue'
+import {useFilterStore,filterRange} from '../stores/useFilterStore.js'
 import { optimisticUpdate } from '../lib/optimisticUpdate.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
@@ -16,6 +19,7 @@ import { rememberedMonth, rememberMonth } from '../utils/chinadate.js'
 import { deleteDiary, fetchDiaryDay, fetchDiaryOverview, readDiaryDraft, setDiaryArchived } from '../repository/index.ts'
 import './diary.css'
 
+const selectionFilter=useFilterStore('diary').state
 const route = useRoute()
 const router = useRouter()
 const day = computed(() => typeof route.query.day === 'string' ? route.query.day : '')
@@ -27,12 +31,13 @@ const monthKey = 'xingxuji:calendar:diary'
 const month = ref(rememberedMonth(monthKey,today.value))
 const returnedMonth = ref('')
 const view = ref('timeline')
-const filter = ref('all')
+const filter=computed(()=>selectionFilter.status||'all')
+const period=computed(()=>({...filterRange(selectionFilter,today.value),categoryId:selectionFilter.categoryId}))
 const search = ref('')
 const term = ref('')
 const page = ref(1)
 const archivePage = ref(1)
-const archiveOpen = ref(false)
+const archiveOpen=computed(()=>Boolean(selectionFilter.archived))
 const data = ref(null)
 const loading = ref(true)
 const opening = ref(false)
@@ -43,7 +48,6 @@ const editing = ref(null)
 const deleting = ref(null)
 const deleteDialog = ref()
 const busy = ref(false)
-const filters = { all: '全部', photos: '有照片', tags: '有标签' }
 const stats = computed(() => data.value?.stats)
 const appliedTerm = computed(() => view.value === 'timeline' ? term.value : '')
 const formatter = new Intl.NumberFormat('zh-CN')
@@ -54,7 +58,7 @@ let timer
 let unsubscribe
 
 async function loadNext(group, number) {
-  const data = await fetchDiaryOverview({today:today.value,month:month.value,term:appliedTerm.value,
+  const data = await fetchDiaryOverview({...period.value,today:today.value,month:month.value,term:appliedTerm.value,
     filter:view.value==='timeline'?filter.value:'all', page:group==='active'?number:null,archivePage:group==='archived'?number:null})
   return data[group]
 }
@@ -65,7 +69,7 @@ async function refresh(background = false) {
   if (!background) loading.value = true
   error.value = ''
   try {
-    const report = await fetchDiaryOverview({ today: today.value, month: month.value, term: appliedTerm.value,
+    const report = await fetchDiaryOverview({...period.value, today: today.value, month: month.value, term: appliedTerm.value,
       filter: view.value === 'timeline' ? filter.value : 'all', page: view.value === 'timeline' ? page.value : null,
       archivePage: archiveOpen.value ? archivePage.value : null })
     if (version !== queryVersion) return
@@ -93,7 +97,7 @@ watch(search, value => {
     archivePage.value = 1
   }, 300)
 })
-watch([view, month, term, filter, page, archiveOpen, archivePage], () => refresh(true))
+watch([view, period, month, term, filter, page, archiveOpen, archivePage], () => refresh(true))
 
 async function refreshDetail() {
   const version = ++detailVersion
@@ -163,11 +167,6 @@ function closeEditor(result) {
   void refreshVisible()
 }
 
-function applyFilter(value) {
-  filter.value = value
-  page.value = 1
-  archivePage.value = 1
-}
 
 async function archive(row) {
   busy.value = true
@@ -250,14 +249,7 @@ async function confirmDelete() {
         :aria-pressed="view === 'calendar'" @click="view = 'calendar'"><CalendarDays :size="17" aria-hidden="true" /> 日历</button>
     </div>
     <div v-if="view === 'timeline'" class="diary-list-controls">
-      <div class="pill-row" aria-label="筛选">
-        <button v-for="(label, value) in filters" :key="value" class="pill" type="button" :aria-pressed="filter === value"
-          @click="applyFilter(value)">{{ label }}</button>
-      </div>
-      <div class="pill-row" aria-label="归档状态">
-        <button class="pill" type="button" :aria-pressed="!archiveOpen" @click="archiveOpen=false">未归档</button>
-        <button class="pill" type="button" :aria-pressed="archiveOpen" @click="archiveOpen=true">已归档 {{ data?.archived.total ?? 0 }}</button>
-      </div>
+      <FilterBar module="diary"/>
       <label class="diary-search">
         <input v-model="search" type="search" maxlength="100" aria-label="搜索标题或正文" placeholder="搜索标题或正文" />
         <Search :size="17" aria-hidden="true" />
@@ -275,7 +267,7 @@ async function confirmDelete() {
       <DiaryCalendar v-if="view === 'calendar'" :month="month" :today="today" :dates="returnedMonth === month ? data.dates : []"
         :streak="stats?.streak" @month="selectMonth" @today="goToday" @edit="edit" @view="openDetail" />
       <template v-else-if="!archiveOpen">
-        <p v-if="!data.active.total" class="panel diary-empty muted">{{ term || filter !== 'all' ? '没有符合条件的日记。' : '还没有日记。' }}</p>
+        <FilterEmpty v-if="!data.active.total" module="diary" @clear="search=''"/>
         <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="data.active.rows" :total="data.active.total" :load-page="number => loadNext('active',number)">
           <template #default="{ row: entry }">
             <DiaryCard :entry="entry" :term="term" :busy="busy || opening" @view="openDetail" @edit="edit" @archive="archive" @remove="askDelete" />
@@ -284,7 +276,7 @@ async function confirmDelete() {
       </template>
       <section v-else class="diary-timeline" aria-label="已归档日记">
         <div class="diary-timeline">
-          <p v-if="!data.archived.total" class="muted diary-empty">暂无归档日记。</p>
+          <FilterEmpty v-if="!data.archived.total" module="diary" @clear="search=''"/>
           <PagedFeed v-else list-class="record-feed" row-class="record-feed-row" :first="data.archived.rows" :total="data.archived.total" :load-page="number => loadNext('archived',number)">
             <template #default="{ row: entry }">
               <DiaryCard :entry="entry" :term="appliedTerm" :busy="busy || opening" @view="openDetail" @edit="edit" @archive="archive" @remove="askDelete" />

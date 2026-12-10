@@ -1,4 +1,8 @@
 <script setup>
+import CategoryLabel from '../components/records/CategoryLabel.vue'
+import FilterBar from '../components/records/FilterBar.vue'
+import FilterEmpty from '../components/records/FilterEmpty.vue'
+import {useFilterStore,filterRange} from '../stores/useFilterStore.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import { ChevronDown, Plus, Sparkles } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -18,10 +22,11 @@ import { WISH_PAGE_SIZE, coverImages, wishCategories, wishGroup, wishGroups, wis
 import { deleteWish, deleteWishLog, fetchWish, fetchWishLogs, fetchWishlist, setWishArchived, wishlistStorageKey } from '../repository/index.ts'
 import './wishlist.css'
 
+const selectionFilter=useFilterStore('wish').state
 const router = useRouter()
 const route = useRoute()
 const today = ref(localDate())
-const category = ref('')
+const period=computed(()=>({...filterRange(selectionFilter,today.value),categoryId:selectionFilter.categoryId,archived:Boolean(selectionFilter.archived),status:selectionFilter.status}))
 const opened = reactive({ upcoming:false, past:false, someday:false, fulfilled:false, archived:false })
 let chooseFirst = true
 const pages = reactive(Object.fromEntries(Object.keys(wishGroups).map(key => [key, 1])))
@@ -46,15 +51,15 @@ let detailVersion = 0
 let unsubscribe
 
 const stats = computed(() => data.value?.stats)
-const currentCount = computed(() => category.value ? stats.value?.categories[category.value] : stats.value?.total)
+const currentCount=computed(()=>groups.value.length)
 const groups = computed(() => Object.entries(wishGroups).map(([key, label]) => ({ key, label,
   ...data.value?.groups[key], total: data.value?.groups[key]?.total ?? 0, rows: data.value?.groups[key]?.rows ?? [],
 })).filter(group=>group.total))
-const pendingCount = computed(()=>groups.value.filter(group=>['upcoming','past','someday'].includes(group.key)).reduce((sum,group)=>sum+group.total,0))
+const pendingCount = computed(()=>Math.max(0,(stats.value?.total ?? 0)-(stats.value?.fulfilled ?? 0)))
 const wishDetails = computed(()=>detail.value?.local_details ?? {})
 
 async function loadWishPage(group,number) {
-  const next = await fetchWishlist({today:today.value,category:category.value,pages:{[group]:number}})
+  const next = await fetchWishlist({today:today.value,...period.value,pages:{[group]:number}})
   return next.groups[group] ?? {rows:[]}
 }
 
@@ -65,7 +70,7 @@ async function refresh(background = false) {
   today.value = localDate()
   try {
     const activePages = Object.fromEntries(Object.entries(pages).filter(([key]) => opened[key]))
-    const next = await fetchWishlist({ today: today.value, category: category.value, pages: activePages })
+    const next = await fetchWishlist({ today: today.value, ...period.value, pages: activePages })
     if (version !== listVersion) return
     if (chooseFirst) {
       chooseFirst = false
@@ -139,14 +144,12 @@ onBeforeUnmount(() => {
   detailVersion++
 })
 
-function chooseCategory(value) {
-  if (value === category.value) return
-  category.value = value
+watch(period,()=>{
   openGroup(null)
   chooseFirst = true
   for (const key of Object.keys(pages)) pages[key] = 1
   void refresh()
-}
+})
 
 function toggleGroup(key) {
   openGroup(opened[key] ? null : key)
@@ -221,7 +224,6 @@ async function saved(row) {
   editor.value = null
   if (mode === 'wish') {
     const key = wishGroup(row, today.value)
-    if (category.value && category.value !== row.category) chooseCategory(row.category)
     openGroup(key)
     pages[key] = 1
     notice.value = wish ? '愿望已更新。' : '新愿望已放入星愿罐。'
@@ -262,13 +264,7 @@ function afterDraw(message) {
       <WishRandom :stats="stats" @changed="afterDraw" />
     </div>
 
-    <div class="pill-row tabular-nums" aria-label="愿望分类">
-      <button type="button" class="pill"
-        :aria-pressed="!category" @click="chooseCategory('')">全部 {{ stats?.total ?? 0 }}</button>
-      <button v-for="name in wishCategories" :key="name" type="button" class="pill"
-        :aria-pressed="category === name"
-        @click="chooseCategory(name)">{{ name }} {{ stats?.categories[name] ?? 0 }}</button>
-    </div>
+    <FilterBar module="wish"/>
 
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
     <p v-if="actionError && !selection && !deleting" class="status-error" role="alert">{{ actionError }}</p>
@@ -278,12 +274,12 @@ function afterDraw(message) {
       <button type="button" class="btn btn-quiet wish-touch" @click="refresh()">重试</button>
     </div>
     <template v-else-if="data">
-      <p v-if="!currentCount" class="muted">{{ category ? '这个分类还没有愿望。' : '星愿罐里还没有愿望。' }}</p>
+      <FilterEmpty v-if="!currentCount" module="wish"/>
       <section v-for="group in groups" :key="group.key" class="wish-group" :aria-labelledby="`wish-label-${group.key}`">
         <h2 :id="`wish-label-${group.key}`" class="panel wish-group-heading">
           <button type="button" class="wish-group-toggle wish-touch" :aria-expanded="opened[group.key]"
             :aria-controls="`wish-group-${group.key}`" @click="toggleGroup(group.key)">
-            <span>{{ group.label }} <small class="muted tabular-nums">{{ group.total }}</small></span>
+            <span>{{ group.label }} </span>
             <ChevronDown :size="18" :class="{ 'wish-chevron-open': opened[group.key] }" aria-hidden="true" />
           </button>
         </h2>
@@ -309,7 +305,7 @@ function afterDraw(message) {
       <div class="panel wish-detail-overview">
         <WishPhotos :photos="coverImages(detail)" cover full class="[--record-artwork-width:72px]" />
         <div class="grid gap-2 justify-items-start">
-          <span class="wish-category">{{ detail.category }}</span>
+          <CategoryLabel module="wish" :record="detail" class="tag"/>
           <span class="muted tabular-nums">{{ wishTime(detail, today) }}</span>
           <span class="muted">优先级 · {{ wishPriorities[detail.priority] }}</span>
         </div>

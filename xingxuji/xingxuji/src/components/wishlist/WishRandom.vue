@@ -1,4 +1,5 @@
 <script setup>
+import CategoryLabel from '../records/CategoryLabel.vue'
 import { computed, ref } from 'vue'
 import { Shuffle, X } from 'lucide-vue-next'
 import { user } from '../../repository/index.ts'
@@ -59,7 +60,7 @@ async function putAside() {
           <button type="button" class="btn btn-quiet wish-touch" aria-label="关闭翻卡" :disabled="busy" @click="dialog.close()"><X :size="17" /></button>
         </header>
         <article class="wish-random-note">
-          <span class="wish-category">{{ card.category }}</span>
+          <CategoryLabel module="wish" :record="card" class="tag"/>
           <h3>{{ card.title }}</h3>
           <p class="muted tabular-nums">许愿于 {{ localDate(new Date(card.created_at)) }}</p>
         </article>

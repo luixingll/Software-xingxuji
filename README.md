@@ -2,7 +2,7 @@
 
 星序集是一款独立开发的个人手账。用它管理待办、计时专注、记录习惯，也能记下读过的书、看过的电影、走过的地方和日常感受。安装版和电脑即开版可离线记录，云同步由你选择开启。
 
-**网页版 2.0.0** · [打开主站](https://xingxuji.vercel.app/) · [打开备用站](https://xingxuji.pages.dev/)
+**网页版 2.1.0** · [打开主站](https://xingxuji.vercel.app/) · [打开备用站](https://xingxuji.pages.dev/)
 
 ## 选择版本
 
@@ -10,11 +10,15 @@
 | --- | --- |
 | 网页版 | 打开任一站点，用邮箱注册或登录。两个站点使用同一个云账号。 |
 | Android 本地版 | 下载 APK 后安装，首次启动可选择「先本地使用」。[下载最新版本](https://github.com/luixingll/Software-xingxuji/releases/latest) |
-| iOS 测试版 | 已构建适用于 iPhone 的 arm64 IPA。安装到真机前需签名。 |
-| Windows 桌面版 | 下载 Windows x64 安装程序。 |
+| iOS 测试版 | 可从 2.0.0 Release 下载 arm64 IPA，安装到真机前需签名。 |
+| Windows 桌面版 | 可从 2.0.0 Release 下载 Windows x64 安装程序。 |
 | 电脑本地即开版 | 从文件页下载原始 HTML，双击用浏览器打开。更换浏览器或设备前可先导出快照。[电脑即开版 HTML](./星序集-电脑本地即开版.html) |
 
-网页版和本地安装包版本为 **2.0.0**。本次更新的下载文件见 [GitHub Releases](https://github.com/luixingll/Software-xingxuji/releases/latest)。
+## 2.1.0 · 2026-12-10
+
+- 开卷拾思在图书源响应慢时自动等待补全，重复查询继续复用缓存和计费记录。
+- 影里观心缩短了对补充数据源的等待，已有 TMDB 候选可以更早返回。
+- 本次提供 Android、电脑即开版、完整源码和部署说明。[下载本次更新](https://github.com/luixingll/Software-xingxuji/releases/tag/v2.1.0)
 
 ## 2.0.0 · 2026-12-05
 

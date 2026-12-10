@@ -1,12 +1,19 @@
 export const recordMetadata = {
   book: [
+    { key:'subtitle', label:'副标题', limit:200, wide:true },
+    { key:'published_date', label:'出版日期', limit:40 }, { key:'binding', label:'装帧', limit:60 },
+    { key:'summary', label:'简介', type:'textarea', limit:6000, wide:true },
     { key:'isbn', label:'ISBN', limit:20 }, { key:'total_pages', label:'总页数', type:'number', min:1, max:100000 },
     { key:'reread_count', label:'重读第几遍', type:'number', min:1, max:999 }, { key:'book_url', label:'书籍链接', type:'url', limit:500, wide:true },
     { key:'quote_page', label:'摘录页码', limit:30 }, { key:'quote', label:'书摘', type:'textarea', limit:3000, wide:true },
   ],
   movie: [
-    { key:'film_year', label:'上映年份', type:'number', min:1888, max:2200 }, { key:'genres', label:'影片类型', limit:80 },
-    { key:'country', label:'国家或地区', limit:60 }, { key:'film_minutes', label:'片长（分）', type:'number', min:1, max:1440 },
+    { key:'original_title', label:'原名', limit:300, wide:true },
+    { key:'seasons', label:'季数', type:'number', min:1, max:1000 },
+    { key:'episodes', label:'集数', type:'number', min:1, max:100000 },
+    { key:'summary', label:'简介', type:'textarea', limit:6000, wide:true },
+    { key:'film_year', label:'上映年份', type:'number', min:1888, max:2200 }, { key:'genres', label:'影片类型', limit:120 },
+    { key:'country', label:'国家或地区', limit:100 }, { key:'film_minutes', label:'片长（分）', type:'number', min:1, max:1440 },
     { key:'rewatch_count', label:'观看次数', type:'number', min:1, max:999 }, { key:'watch_method', label:'观看方式', options:['影院','家里','流媒体'] },
   ],
   exercise: [
@@ -24,7 +31,7 @@ export const recordMetadata = {
 }
 
 export function metadataDraft(kind, payload = {}) {
-  return Object.fromEntries(recordMetadata[kind].map(({key}) => [key,payload[key] ?? '']))
+  return Object.fromEntries(recordMetadata[kind].map(({key}) => [key,Array.isArray(payload[key]) ? payload[key].join('、') : payload[key] ?? '']))
 }
 
 export function cleanMetadata(kind, fields) {

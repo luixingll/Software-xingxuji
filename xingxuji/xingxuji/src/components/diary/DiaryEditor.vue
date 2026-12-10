@@ -1,4 +1,6 @@
 <script setup>
+import CategoryRow from '../records/CategoryRow.vue'
+
 import { computed, ref } from 'vue'
 import { Check, Eye, NotebookPen, PencilLine, X } from 'lucide-vue-next'
 import EditSheet from '../EditSheet.vue'
@@ -75,6 +77,7 @@ async function reload() {
 <template>
   <EditSheet class="diary-edit-sheet" title="写日记" :caption="`${displayDate(day,draft.calendar_date)} · ${diaryWeekday(day)}`" :icon="NotebookPen"
     :locked="locked" @close="close()" @submit="!conflict && close(true)">
+    <CategoryRow module="diary" v-model="draft.category_id" />
     <div class="edit-sheet-section diary-paper">
       <div class="diary-writing-status">
         <p class="muted tabular-nums" role="status">{{ busy ? '正在同步…' : status }}</p>
@@ -109,6 +112,7 @@ async function reload() {
       <PhotoUploader ref="uploader" kind="diary" :record-id="id" :limit="6" :images="initialImages" :staged-paths="stagedPaths" preserve-draft
         :disabled="busy || closing" @busy="photosBusy = $event" @change="draft.images = $event" />
       <div class="diary-tag-editor">
+
         <label class="field">标签<input v-model="tagInput" maxlength="30" placeholder="输入后按回车" @keydown.enter.prevent="addTag" /></label>
         <button type="button" class="btn btn-quiet diary-touch" :disabled="!tagInput.trim()" @click="addTag">添加</button>
       </div>

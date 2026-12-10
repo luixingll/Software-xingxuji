@@ -1,3 +1,4 @@
+import {categoryField} from '../lib/categories.js'
 import { supabase } from '../lib/supabase.js'
 import { dateFields } from '../utils/chinadate.js'
 import { normalizePhotoImages } from '../lib/photoRecords.js'
@@ -17,21 +18,21 @@ const check = ({data,error}) => {
 }
 const textField = (value, length) => String(value ?? '').trim().slice(0, length)
 
-export async function listContacts({ search='', relation='', archived=false, page=1 } = {}) {
+export async function listContacts({ search='', relation='', archived=false, page=1,categoryId=null,dateFrom=null,dateTo=null } = {}) {
   const profile = activeArchiveId.value
   const term = search.trim()
   if (!profile) {
-    const result = check(await supabase.rpc('directory_contacts_page',{
+    const result = check(await supabase.rpc('directory_contacts_filtered',{p_category_id:categoryId,p_from:dateFrom,p_to:dateTo,
       p_query:term, p_relation:relation || null, p_archived:archived, p_page:page,
     }))
     return { total:result.total, rows:result.rows.map(entity) }
   }
   const db = await openArchiveDb()
-  const where = `profile_id=? AND deleted_at IS NULL AND is_archived=? 
+  const where = `profile_id=? AND deleted_at IS NULL AND is_archived=? AND substr(created_at,1,10) BETWEEN ? AND ? AND (? IS NULL OR json_extract(data,'$.category_id')=?)
     AND (?='' OR coalesce(relation,json_extract(data,'$.relation'),'friend')=?)
     AND (?='' OR instr(lower(name),lower(?))>0 OR instr(lower(coalesce(nickname,json_extract(data,'$.nickname'),'')),lower(?))>0
       OR EXISTS (SELECT 1 FROM json_each(data,'$.tags') WHERE instr(lower(value),lower(?))>0))`
-  const params = [profile,+archived,relation,relation,term,term,term,term]
+  const params = [profile,+archived,dateFrom||'0001-01-01',dateTo||'9999-12-31',categoryId,categoryId,relation,relation,term,term,term,term]
   const [[total], rows] = await Promise.all([
     db.select<{total:number}>(`SELECT count(*) AS total FROM contacts WHERE ${where}`,params),
     db.select<StoredRow>(`SELECT * FROM contacts WHERE ${where} ORDER BY name,uuid LIMIT ? OFFSET ?`,
@@ -61,7 +62,7 @@ export async function saveContact(input, expected?: string) {
   const birthdaySync = Boolean(birthdayCalendar && input.birthday_sync)
   const images = normalizePhotoImages(input.images)
   if (images.length > 1) throw new Error('好友头像只能上传一张。')
-  const changes = { id,name,nickname:textField(input.nickname,40),
+  const changes = { ...categoryField(input),id,name,nickname:textField(input.nickname,40),
     relation:Object.hasOwn(contactRelations,input.relation)? input.relation : 'friend',
     phone:textField(input.phone,80),address:textField(input.address,200),note:textField(input.note,3000),
     tags:[...new Set((input.tags ?? []).map(tag=>textField(tag,40)).filter(Boolean))].slice(0,30),

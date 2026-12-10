@@ -1,22 +1,26 @@
 <script setup>
+import FilterBar from '../../components/records/FilterBar.vue'
+import FilterEmpty from '../../components/records/FilterEmpty.vue'
+import {useFilterStore} from '../../stores/useFilterStore.js'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LoadState from '../LoadState.vue'
 import PagedFeed from '../PagedFeed.vue'
-import { contactRelations, deleteContact, listContacts, readContact, saveContact } from '../../repository/contactDirectory.ts'
+import { deleteContact, listContacts, readContact, saveContact } from '../../repository/contactDirectory.ts'
 import { subscribeEntries } from '../../repository/index.ts'
 import ContactEditor from './ContactEditor.vue'
 import ContactSummary from './ContactSummary.vue'
 
+const selectionFilter=useFilterStore('contact').state
 const route=useRoute(), router=useRouter()
-const search=ref(''), relation=ref(''), archived=ref(false)
+const search=ref(''), archived=computed(()=>Boolean(selectionFilter.archived))
 const rows=shallowRef([]), total=ref(0), loading=ref(true), error=ref('')
 const detail=ref(null), loadingDetail=ref(false), detailError=ref('')
 const editing=ref(null), confirm=ref(), deleting=ref(null), busy=ref(false), message=ref('')
 let request=0, detailRequest=0, debounce, unsubscribe
 const id=computed(()=>typeof route.query.contact==='string'?route.query.contact:'')
-const select=contact=>router.push({name:'social',params:{id:''},query:{tab:'contacts',...(contact?{contact:contact.id}:{})}})
-const loadPage=page=>listContacts({search:search.value,relation:relation.value,archived:archived.value,page})
+const select=contact=>router[contact?'push':'replace']({name:'social',params:{id:''},query:{tab:'contacts',...(contact?{contact:contact.id}:{})}})
+const loadPage=page=>listContacts({search:search.value,categoryId:selectionFilter.categoryId,archived:archived.value,page})
 
 async function load(background=false) {
   const version=++request
@@ -41,7 +45,7 @@ async function loadDetail(background=false) {
   } catch (cause) { if (version===detailRequest) detailError.value=cause.message }
   finally { if (version===detailRequest) loadingDetail.value=false }
 }
-watch([search,relation,archived],()=>{
+watch([search,archived,()=>selectionFilter.categoryId],()=>{
   clearTimeout(debounce)
   request++
   loading.value=true
@@ -84,7 +88,6 @@ async function remove() {
 async function saved(row) {
   editing.value=null
   if (id.value===row.id) detail.value=row
-  else await select(row)
   message.value='好友已保存。'
   void load(true)
 }
@@ -93,7 +96,7 @@ async function saved(row) {
 <template>
   <section class="grid gap-3 min-w-0">
     <template v-if="id">
-      <button class="btn btn-quiet min-h-11 justify-self-start" @click="select(null)">← 好友录</button>
+      
       <LoadState v-if="loadingDetail" state="loading" />
       <div v-else-if="detail" class="panel grid gap-4 p-4 overflow-hidden">
         <ContactSummary :contact="detail" detail />
@@ -112,16 +115,12 @@ async function saved(row) {
           <input v-model="search" class="field min-h-11 grow" type="search" aria-label="搜索好友" placeholder="搜索姓名、别名或标签" />
           <button class="btn btn-primary min-h-11" @click="editing={row:null}">+ 添加好友</button>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <select v-model="relation" class="field min-h-11" aria-label="关系筛选">
-            <option value="">全部关系</option><option v-for="(label,key) in contactRelations" :key="key" :value="key">{{ label }}</option>
-          </select>
-          <button class="btn btn-quiet min-h-11" :aria-pressed="archived" @click="archived=!archived">{{ archived?'已归档':'未归档' }}</button>
-        </div>
+        <FilterBar module="contact"/>
       </div>
+      <p v-if="!loading && !error" class="muted text-sm tabular-nums" aria-label="记录统计">符合条件 {{ total }} 位</p>
       <LoadState v-if="loading" state="loading" />
       <LoadState v-else-if="error" state="error" :message="error" @retry="load()" />
-      <LoadState v-else-if="!rows.length" class="panel p-4" state="empty" :message="archived?'暂无符合条件的已归档好友。':'暂无符合条件的好友。'" />
+      <FilterEmpty v-else-if="!rows.length" module="contact" @clear="search=''"/>
       <PagedFeed v-else tag="ul" row-tag="li" list-class="panel overflow-hidden divide-y list-none p-0"
         :first="rows" :total="total" :load-page="loadPage" :estimate="90">
         <template #default="{ row }">

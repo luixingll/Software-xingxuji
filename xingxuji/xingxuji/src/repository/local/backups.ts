@@ -1,4 +1,6 @@
+import {categoryKey,categoryModules} from '../../lib/categories.js'
 import { BlobReader, TextReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
+import {categoryValues,insertCategory,type Category} from '../categories'
 import { appStore } from '../../stores/appStore.js'
 import { parseBackup } from '../../lib/backup.js'
 import { localDate } from '../../lib/dates.js'
@@ -35,6 +37,8 @@ interface Snapshot {
   photos: PhotoFile[]
   zip: ZipReader
   files: Map<string, any>
+  categories: (Category & {profile_id:string})[]
+  initializedCategories: string[]
   bindings: Entity[]
 }
 
@@ -217,6 +221,8 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
     if (bytes.length !== meta.db_bytes || await hashSnapshotBytes(bytes) !== meta.checksum) throw new Error('备份校验失败，文件可能已损坏。')
     let records, photos
     let bindings: Entity[] = []
+    let categories: Snapshot['categories'] = []
+    let initializedCategories: string[] = []
     if (portable) {
       records = Object.fromEntries(modules.map(table => [table, []]))
       const source = JSON.parse(new TextDecoder().decode(bytes))
@@ -258,15 +264,22 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
         for (const row of source.contacts ?? []) include('contacts',row)
       }
     } else {
-      const database = await readSnapshotDatabase<{ version: number, records: Snapshot['records'], photos: PhotoFile[], bindings: Entity[] }>(bytes)
+      const database = await readSnapshotDatabase<{ version: number, records: Snapshot['records'], photos: PhotoFile[], bindings: Entity[],categories: Snapshot['categories'], initializedCategories?: string[] }>(bytes)
       if (database.version !== schemaVersion) throw new Error('版本不同，需先升级。')
-      ;({ records, photos, bindings } = database)
+      ;({ records, photos, bindings, categories=[], initializedCategories=[] } = database)
     }
     for (const table of modules) records[table].forEach(row => validStoredRow(table, row))
+    for (const row of records.movie_record) {
+      const data = JSON.parse(row.data)
+      if (data.status==='watching') row.data=JSON.stringify({...data,status:'wishlist'})
+    }
     const counts = summary(records)
     if (modules.some(table => (meta.counts[table] ?? (portable || table==='essay_record' ? 0 : -1)) !== counts[table])) throw new Error('备份记录数量与清单不一致。')
     if (!records.profiles.length || records.profiles.filter(row => row.is_active === 1).length !== 1) throw new Error('备份缺少有效的本地档案。')
     const profileIds = new Set(records.profiles.map(row => row.uuid))
+    if (!Array.isArray(categories) || categories.some(row=>!row || !profileIds.has(row.profile_id) || !Object.hasOwn(categoryModules,row.module) || typeof row.id!=='string' || !row.id.startsWith(row.module+':') || typeof row.name!=='string' || !row.name.trim() || row.name_key!==categoryKey(row.name) || ![0,1].includes(row.is_system) || !Number.isSafeInteger(row.sort) || !Number.isSafeInteger(row.created_at))) throw new Error('备份包含无效分类。')
+    const allowedCategoryKeys = new Set([...profileIds].flatMap(id=>Object.keys(categoryModules).map(module=>'category_defaults:'+id+':'+module)))
+    if (!Array.isArray(initializedCategories) || initializedCategories.some(key=>!allowedCategoryKeys.has(key))) throw new Error('备份包含无效分类设置。')
     const paths = photos.flatMap(manifestPaths)
     const includedPaths = [...files.keys()].filter(path => photoDirectoryPath.test(path))
     const referencedPaths = new Set(paths)
@@ -277,7 +290,7 @@ export async function inspectBackup(blob: Blob): Promise<Snapshot> {
       || includedPaths.some(path => !referencedPaths.has(path) || files.get(path).uncompressedSize > photoMaxBytes)) {
       throw new Error('备份照片清单与文件不一致。')
     }
-    return { meta, records, photos, zip, files, bindings }
+    return { meta, records, photos, zip, files, bindings, categories, initializedCategories }
   } catch (error) {
     await zip.close()
     throw error
@@ -353,6 +366,10 @@ async function replaceSnapshot(snapshot: Snapshot, rollback = false) {
   await restoreFiles(snapshot, photos)
   await db.transaction(async tx => {
     await tx.execute('DELETE FROM sync_binding')
+    await tx.execute('DELETE FROM categories')
+    await tx.execute("DELETE FROM archive_meta WHERE key LIKE 'category_defaults:%'")
+    for (const row of snapshot.categories) await tx.execute(insertCategory,categoryValues(row.profile_id,row))
+    for (const key of snapshot.initializedCategories) await tx.execute('INSERT OR IGNORE INTO archive_meta(key,value) VALUES(?,?)',[key,'1'])
     await tx.execute('DELETE FROM photo_files')
     for (const table of modules) await tx.execute(`DELETE FROM ${table}`)
     for (const table of modules) {
@@ -385,6 +402,9 @@ async function mergeSnapshots(staged: Snapshot[]) {
   for (const table of modules) {
     seen.set(table, new Set((await db.select<{ uuid: string }>(`SELECT uuid FROM ${table}`)).map(row => row.uuid)))
   }
+  const currentCategories=await db.select<Category>('SELECT id,module,name,name_key,is_system,sort,created_at FROM categories WHERE profile_id=?',[profile])
+  const catalog=new Map(currentCategories.map(row=>[row.id,row]))
+  const addedCategories:Category[]=[]
   const accepted: { table: ModuleName, row: StoredRow }[] = []
   const photos: PhotoFile[] = []
   let skipped = 0
@@ -395,6 +415,15 @@ async function mergeSnapshots(staged: Snapshot[]) {
   const state = await writeState(db, profile)
   for (const snapshot of staged) {
     const sourceProfile = snapshot.records.profiles.find(row => row.is_active === 1)?.uuid
+    const categoryMap=new Map<string,string>()
+    for (const row of snapshot.categories.filter(row=>row.profile_id===sourceProfile)) {
+      const existing=catalog.get(row.id) ?? [...catalog.values()].find(item=>item.module===row.module&&item.name_key===row.name_key)
+      categoryMap.set(row.id,existing?.id ?? row.id)
+      if (!existing) {
+        catalog.set(row.id,row)
+        addedCategories.push(row)
+      }
+    }
     const added = new Set<string>()
     for (const table of modules) {
       if (table === 'profiles' || table === 'conflict_backup') continue
@@ -411,7 +440,9 @@ async function mergeSnapshots(staged: Snapshot[]) {
         if (table === 'diary_entry') diaryDays.add(row.record_date!)
         if (table === 'habit_checkins') checkins.add(row.parent_uuid + '/' + row.record_date)
         added.add(row.uuid)
-        accepted.push({ table, row: { ...row, profile_id: profile, recovered_at: stamp(), sync_state: state } })
+        const entity=JSON.parse(row.data)
+        if (entity.category_id && categoryMap.has(entity.category_id)) entity.category_id=categoryMap.get(entity.category_id)
+        accepted.push({ table, row: { ...row, data:JSON.stringify(entity),profile_id: profile, recovered_at: stamp(), sync_state: state } })
       }
     }
     const selectedPhotos = await restorablePhotos(snapshot,snapshot.photos.filter(photo => !photo.deleted_at && added.has(photo.ref_id)))
@@ -420,11 +451,13 @@ async function mergeSnapshots(staged: Snapshot[]) {
   }
   assertArchive(profile)
   await db.transaction(async tx => {
+    for (const row of addedCategories) await tx.execute(insertCategory,categoryValues(profile,row))
     for (const { table, row } of accepted) await writeStored(tx, table, row)
     for (const photo of photos) await insertManifest(tx, photo)
   })
   await reloadLocalArchive()
   archiveChanged()
+  window.dispatchEvent(new Event('xingxuji:categories-restored'))
   return { added: accepted.length, skipped, failed: 0 }
 }
 
@@ -454,6 +487,7 @@ export async function importBackups(blobs: Blob[], mode: 'replace' | 'merge', co
     return await withRecovery(async () => {
       if (mode === 'merge') return mergeSnapshots(snapshots)
       await replaceSnapshot(snapshots[0])
+      window.dispatchEvent(new Event('xingxuji:categories-restored'))
       return { added: Object.values(snapshots[0].meta.counts).reduce((sum, value) => sum + value, 0), skipped: 0, failed: 0 }
     })
   } finally { await Promise.allSettled(snapshots.map(snapshot => snapshot.zip.close())) }

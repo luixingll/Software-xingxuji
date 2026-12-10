@@ -1,7 +1,7 @@
 <script setup>
 import { displayDate } from '../../utils/chinadate.js'
 import { CalendarDays, ChevronRight, MapPin, Pencil } from 'lucide-vue-next'
-import { socialTypeLabel } from '../../lib/socialRecords.js'
+import CategoryLabel from './CategoryLabel.vue'
 import PhotoGrid from './PhotoGrid.vue'
 import RecordActions from './RecordActions.vue'
 import RecordDetailSection from './RecordDetailSection.vue'
@@ -25,7 +25,7 @@ function act(action) {
           <button v-if="!detail" class="record-card-open line-clamp-1" type="button" @click="act('view')">{{ record.title }}</button>
           <template v-else>{{ record.title }}</template>
         </h3>
-        <span :class="`social-type social-type-${record.type}`">{{ socialTypeLabel(record) }}</span>
+        <CategoryLabel module="social" :record="record" class="social-type"/>
       </div>
       <RecordActions :name="record.title" :busy="busy" :archived="record.is_archived" :detail="detail"
         :copy-content="[record.title,record.feeling,record.content].filter(Boolean).join('\n\n')" @select="act" />
@@ -41,7 +41,7 @@ function act(action) {
       <li v-if="!detail && record.people.length>2" class="text-xs muted shrink-0">+{{ record.people.length-2 }}</li>
     </ul>
     <p v-if="!detail && record.feeling" class="social-text social-summary">{{ record.feeling }}</p>
-    <PhotoGrid v-if="!detail && images.length" class="record-card-interactive" :images="images" preview :max="Infinity" @image-error="refreshExpiredPhoto" />
+    <PhotoGrid v-if="!detail && images.length" class="record-card-interactive" :images="images" preview @image-error="refreshExpiredPhoto" />
     <template v-if="detail">
       <RecordDetailSection v-if="record.people.length" title="与 TA 相聚">
         <ul class="social-people">

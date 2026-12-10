@@ -1,4 +1,7 @@
 <script setup>
+import CategoryRow from '../records/CategoryRow.vue'
+import {categoryFor} from '../../lib/categories.js'
+
 import { useFormDraft } from '../../lib/useFormDraft.js'
 import { computed, reactive, ref, watch } from 'vue'
 import { Sparkles } from 'lucide-vue-next'
@@ -18,7 +21,7 @@ const isWish = props.mode === 'wish'
 const id = (isWish ? props.wish?.id : props.log?.id) ?? crypto.randomUUID()
 const label = isWish ? (props.wish ? '编辑愿望' : '新增愿望') : { progress: '记一笔', fulfill: '实现愿望', edit: '编辑记录' }[props.mode]
 const photos = isWish ? coverImages(props.wish) : props.log?.image_urls ?? []
-const draft = reactive({ title: props.wish?.title ?? '', category: props.wish?.category ?? '想做',
+const draft = reactive({ category_id:categoryFor('wish',props.wish), title: props.wish?.title ?? '', category: props.wish?.category ?? '想做',
   time_type: props.wish?.time_type ?? 'someday', target_month: props.wish?.target_month ?? '',
   priority: props.wish?.priority ?? 'normal', description: props.wish?.description ?? '', content: props.log?.content ?? '',
   local_details:localWishDetails(props.wish?.local_details,props.wish?.target_month) })
@@ -100,12 +103,11 @@ async function save() {
 
 <template>
   <EditSheet :title="label" caption="星愿罐" :icon="Sparkles" :locked="locked" @close="close" @submit="save">
+    <CategoryRow v-if="isWish" module="wish" v-model="draft.category_id" />
       <div v-if="isWish" class="edit-sheet-section">
+
         <label class="field">标题<input v-model="draft.title" type="text" maxlength="160" placeholder="想做什么，一句话说清" required /></label>
-        <fieldset><legend>分类</legend><div class="edit-choice-row">
-          <button v-for="category in wishCategories" :key="category" type="button" class="edit-choice"
-            :aria-pressed="draft.category===category" @click="draft.category=category">{{ category }}</button>
-        </div></fieldset>
+        
         <fieldset><legend>优先级</legend><div class="edit-choice-row">
           <button v-for="(name,key) in wishPriorities" :key="key" type="button" class="edit-choice"
             :aria-pressed="draft.priority===key" @click="draft.priority=key">{{ name }}</button>
@@ -149,6 +151,7 @@ async function save() {
         <button v-for="row in relationResults" :key="row.id" type="button" class="btn btn-quiet" @click="attachRecord(row)">{{ row.title }}</button>
         <button v-for="row in draft.local_details.related" :key="row.id" type="button" class="btn btn-quiet" :aria-label="`移除关联 ${row.title}`"
           @click="draft.local_details.related=draft.local_details.related.filter(link=>link.id!==row.id)">✕ {{ row.title }}</button>
+
         <label class="field">标签<input v-model="draft.local_details.tags" maxlength="600" placeholder="用逗号分隔" /></label>
       </fieldset>
       <PhotoUploader ref="uploader" :kind="isWish ? 'wish-cover' : 'wish-log'" :record-id="id" :images="photos"

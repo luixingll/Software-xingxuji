@@ -1,3 +1,4 @@
+import {categoryField} from './categories.js'
 import { recordColumns } from '../repository/cloud/columns.js'
 import { readArchive, writeArchive } from './archiveStorage.js'
 import { localArchiveReady } from '../repository/local/index.ts'
@@ -36,11 +37,11 @@ async function discardRemoved(kind, id, previous, saved = []) {
   await discardRecordPhotos(kind, id, previous.filter(photo => photo.path && !retained.has(photo.path)))
 }
 
-export async function fetchWishlist({ today = localDate(), category = '', pages = {} } = {}) {
-  if (supabase) return checked(await supabase.rpc('wishlist_overview', { p_today: today, p_category: category || null, p_pages: pages }))
-  if (localArchiveReady()) return sqliteWishOverview(today,category,pages)
+export async function fetchWishlist({ today = localDate(), category = '', pages = {},categoryId=null,dateFrom=null,dateTo=null,archived=null,status=null } = {}) {
+  if (supabase) return checked(await supabase.rpc('wishlist_overview_filtered', {p_category_id:categoryId,p_from:dateFrom,p_to:dateTo,p_archived:archived,p_status:status, p_today: today, p_category: category || null, p_pages: pages }))
+  if (localArchiveReady()) return sqliteWishOverview(today,category,pages,{categoryId,dateFrom,dateTo,archived,status})
   const { wishes, logs } = localRead()
-  return localWishOverview(wishes, logs, today, category, pages)
+  return localWishOverview(wishes, logs, today, category, pages,{categoryId,dateFrom,dateTo,archived,status})
 }
 
 export async function fetchWish(id) {
@@ -61,7 +62,7 @@ export async function fetchWishLogs(wishId, page = 1) {
 }
 
 export async function saveWish(id, draft, photos, create) {
-  const fields = cleanWish(draft, photos)
+  const fields = {...cleanWish(draft, photos),...categoryField(draft)}
   if (supabase) {
     const table = supabase.from('wishlist')
     let result = create ? table.upsert({ id, ...fields }) : table.update(fields).eq('id', id)

@@ -1,4 +1,7 @@
 <script setup>
+import CategoryRow from '../records/CategoryRow.vue'
+import {categoryFor} from '../../lib/categories.js'
+
 import { useFormDraft } from '../../lib/useFormDraft.js'
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { UsersRound, X } from 'lucide-vue-next'
@@ -19,7 +22,7 @@ const calendarDate = ref(props.record?.calendar_date ?? null)
 const original = props.record
 const id = original?.id ?? crypto.randomUUID()
 const initialImages = recordPhotoImages(props.record)
-const draft = reactive({ title: props.record?.title ?? '', type: props.record?.type ?? 'meal', custom_type: props.record?.custom_type ?? '',
+const draft = reactive({ category_id:categoryFor('social',props.record), title: props.record?.title ?? '', type: props.record?.type ?? 'meal', custom_type: props.record?.custom_type ?? '',
   people: [...(props.record?.people ?? [])], contact_ids:[...(props.record?.contact_ids ?? [])],
   record_date: props.record?.record_date ?? localDate(),
   location: props.record?.location ?? '', cost: props.record?.cost ?? '', feeling: props.record?.feeling ?? '',
@@ -134,21 +137,10 @@ async function save() {
 <template>
   <EditSheet :title="record ? '编辑情谊记录' : '添加情谊记录'" caption="人间留味" :icon="UsersRound"
     :locked="saving || closing || photosBusy || adding" @close="close" @submit="save">
+    <CategoryRow module="social" v-model="draft.category_id" />
       <div class="edit-sheet-section">
         <label class="grid gap-1">标题<input v-model="draft.title" class="field" maxlength="160" placeholder="留空时根据参与人生成" /></label>
-        <fieldset class="min-w-0">
-          <legend>类型</legend>
-          <div class="edit-choice-row">
-            <button v-for="(label,value) in socialTypes" :key="value" type="button" class="edit-choice"
-              :aria-pressed="draft.type===value && (value!=='other' || draft.custom_type!=='视频通话')"
-              @click="draft.type=value; if(value==='other' && draft.custom_type==='视频通话') draft.custom_type=''">{{ label }}</button>
-            <button type="button" class="edit-choice" :aria-pressed="draft.type==='other' && draft.custom_type==='视频通话'"
-              @click="draft.type='other'; draft.custom_type='视频通话'">视频</button>
-          </div>
-        </fieldset>
-        <label v-if="draft.type === 'other'" class="grid gap-1">自定义类型（选填）
-          <input v-model="draft.custom_type" class="field" :maxlength="socialCustomTypeLimit" placeholder="如：探望、婚礼、送别" />
-        </label>
+        
         <DatePickerWithCalendar v-model="draft.record_date" v-model:details="calendarDate" label="日期" required />
       </div>
       <fieldset class="edit-sheet-section" @focusin="peopleFocused = true" @focusout="peopleFocused = $event.currentTarget.contains($event.relatedTarget)">
@@ -186,6 +178,7 @@ async function save() {
           <label class="grid gap-1">AA 分摊人数<input v-model.number="draft.local_details.shares" class="field" type="number" min="2" max="100" placeholder="选填" /></label>
           <label class="inline-flex gap-2 items-center edit-sheet-wide"><input v-model="draft.local_details.meetAgain" type="checkbox" /> 值得再约</label>
         </template>
+
         <label class="grid gap-1 edit-sheet-wide">标签<input v-model="draft.tags" class="field" maxlength="240" placeholder="用逗号或顿号分隔" /></label>
       </div>
       <PhotoUploader ref="uploader" kind="social" :record-id="id" :images="initialImages" :limit="9" :disabled="saving || closing" @busy="photosBusy = $event" />

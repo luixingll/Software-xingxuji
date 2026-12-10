@@ -11,7 +11,7 @@ import { sqliteDiaryOverview } from '../repository/local/statistics.ts'
 
 export const diaryStorageKey = 'xingxuji:diary-v1'
 const localRows = () => JSON.parse(readArchive(diaryStorageKey) ?? '[]')
-export const diaryFields = 'id,entry_date,title,content,mood,weather,images,tags,is_private,is_archived,word_count,calendar_date,created_at,updated_at'
+export const diaryFields = 'id,category_id,entry_date,title,content,mood,weather,images,tags,is_private,is_archived,word_count,calendar_date,created_at,updated_at'
 async function store(rows) {
   await writeArchive(diaryStorageKey, JSON.stringify(rows))
   invalidateReviews()
@@ -36,13 +36,13 @@ function checked({ data, error }) {
   return data
 }
 
-export async function fetchDiaryOverview({ today = localDate(), month = `${today.slice(0, 7)}-01`, term = '', filter = 'all', page = 1, archivePage = null } = {}) {
+export async function fetchDiaryOverview({ today = localDate(), month = `${today.slice(0, 7)}-01`, term = '', filter = 'all', page = 1, archivePage = null,categoryId=null,dateFrom=null,dateTo=null } = {}) {
   term = term.trim().slice(0, 100)
-  if (supabase) return checked(await supabase.rpc('diary_overview', {
+  if (supabase) return checked(await supabase.rpc('diary_overview_filtered', { p_category_id:categoryId,p_from:dateFrom,p_to:dateTo,
     p_today: today, p_month: month, p_query: term, p_filter: filter, p_page: page, p_archive_page: archivePage,
   }))
-  if (localArchiveReady()) return sqliteDiaryOverview({ today,month,term,filter,page,archivePage })
-  return localDiaryOverview(localRows(), { today, month, term, filter, page, archivePage })
+  if (localArchiveReady()) return sqliteDiaryOverview({ today,month,term,filter,page,archivePage,categoryId,dateFrom,dateTo })
+  return localDiaryOverview(localRows(), { today, month, term, filter, page, archivePage,categoryId,dateFrom,dateTo })
 }
 
 export async function fetchDiaryDay(day) {

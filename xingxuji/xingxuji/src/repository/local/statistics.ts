@@ -10,15 +10,15 @@ import { shanghaiClock } from '../../lib/habits.js'
 const visible = 'profile_id=? AND deleted_at IS NULL AND is_archived=0'
 const size = PAGE_SIZE
 const stateFor = {book:"case json_extract(data,'$.status') when 'finished' then 'finished' when 'paused' then 'onhold' when 'onhold' then 'onhold' else 'reading' end",
-  movie:"case when json_extract(data,'$.status')='wishlist' then 'wishlist' else 'watched' end",
+  movie:"case when json_extract(data,'$.status') in ('wishlist','watching') then 'wishlist' else 'watched' end",
   trip:"case when json_extract(data,'$.status')='planned' then 'planned' else 'visited' end"}
 
-export async function sqliteRecordModuleOverview(kind,from,to,monthly,archived) {
+export async function sqliteRecordModuleOverview(kind, filters, monthly, archived) {
   const table=entryTables[kind]
   if (!Object.hasOwn(stateFor,kind) && kind!=='exercise') throw new Error('未知记录模块。')
   const db=await openArchiveDb()
-  const predicate='profile_id=? AND is_archived=? AND deleted_at IS NULL AND (? IS NULL OR record_date>=?) AND (? IS NULL OR record_date<=?)'
-  const params=[activeArchiveId.value,+archived,from,from,to,to]
+  const { rules, params } = entryFilter({...filters,archived},[kind])
+  const predicate=rules.join(' AND ')
   if (kind!=='exercise') {
     const states=await db.select(`SELECT ${stateFor[kind]} AS state,count(*) AS count FROM ${table} WHERE ${predicate} GROUP BY state`,params)
     return {counts:Object.fromEntries(states.map(row=>[row.state,row.count]))}
@@ -138,12 +138,7 @@ export async function sqliteTaskSummary(day: string) {
   return { ...tasks, ...focus }
 }
 
-export async function sqliteEntryPage(options, start, size) {
-  const db = await openArchiveDb()
-  const kinds = options.kind ? [].concat(options.kind) : Object.keys(entryTables)
-  const selected = kinds.filter(kind => Object.hasOwn(entryTables, kind))
-  if (!selected.length) return { data: [], count: 0 }
-  const term = options.search?.trim().toLowerCase()
+function entryFilter(options, selected) {
   const params = [activeArchiveId.value, +options.archived]
   const rules = ['profile_id=?','deleted_at IS NULL','is_archived=?']
   if (options.dateFrom) { rules.push('record_date>=?'); params.push(options.dateFrom) }
@@ -152,6 +147,17 @@ export async function sqliteEntryPage(options, start, size) {
     rules.push(`(${selected.length===1 && stateFor[selected[0]] ? stateFor[selected[0]] : "json_extract(data,'$.status')"})=?`)
     params.push(options.status)
   }
+  if (options.categoryId) {rules.push("json_extract(data,'$.category_id')=?");params.push(options.categoryId)}
+  return { rules, params }
+}
+
+export async function sqliteEntryPage(options, start, size) {
+  const db = await openArchiveDb()
+  const kinds = options.kind ? [].concat(options.kind) : Object.keys(entryTables)
+  const selected = kinds.filter(kind => Object.hasOwn(entryTables, kind))
+  if (!selected.length) return { data: [], count: 0 }
+  const { rules, params } = entryFilter(options,selected)
+  const term = options.search?.trim().toLowerCase()
   if (options.parentId) { rules.push('parent_uuid=?'); params.push(options.parentId) }
   if (term) { rules.push("instr(lower(coalesce(json_extract(data,'$.title'),'')||' '||coalesce(json_extract(data,'$.notes'),'')||' '||coalesce(json_extract(data,'$.payload'),'')),?)>0"); params.push(term) }
   const columns = 'uuid,profile_id,record_date,created_at,updated_at,deleted_at,is_archived,sync_state,recovered_at,parent_uuid,duration_sec,data'
@@ -195,16 +201,16 @@ export async function sqliteFocusGroups({ dateFrom, dateTo, search, archived, pa
     duration_sec: row.duration_sec, record_date: row.record_date, sessions: JSON.parse(String(row.sessions)) })) }
 }
 
-export async function sqliteDiaryOverview({ today, month, term, filter, page, archivePage }) {
+export async function sqliteDiaryOverview({ today, month, term, filter, page, archivePage, categoryId=null,dateFrom=null,dateTo=null }) {
   const db = await openArchiveDb()
   const profile = activeArchiveId.value
   const query = term.toLowerCase()
   const model = "profile_id=? AND deleted_at IS NULL"
-  const predicate = `${model} AND is_archived=? AND (
+  const predicate = `${model} AND is_archived=? AND record_date BETWEEN ? AND ? AND (? IS NULL OR json_extract(data,'$.category_id')=?) AND (
     ?='all' OR (?='photos' AND json_array_length(data,'$.images')>0) OR (?='tags' AND json_array_length(data,'$.tags')>0)
   ) AND (?='' OR instr(lower(coalesce(title,'')),?)>0 OR instr(lower(coalesce(content,'')),?)>0)`
   const selected = async (archived, index) => {
-    const args = [profile,+archived,filter,filter,filter,query,query,query]
+    const args = [profile,+archived,dateFrom||'0001-01-01',dateTo||'9999-12-31',categoryId,categoryId,filter,filter,filter,query,query,query]
     const [[{ total }], rows] = await Promise.all([
       db.select<{ total: number }>('SELECT count(*) AS total FROM diary_entry WHERE ' + predicate,args),
       index ? db.select<StoredRow>(`WITH chosen AS (
@@ -235,7 +241,7 @@ export async function sqliteDiaryOverview({ today, month, term, filter, page, ar
     dates: dates.map(row => row.record_date), active, archived }
 }
 
-export async function sqliteWishOverview(today: string, category: string, pages: Record<string, number>) {
+export async function sqliteWishOverview(today: string, category: string, pages: Record<string, number>, {categoryId=null,dateFrom=null,dateTo=null,archived=null,status=null}={}) {
   const db = await openArchiveDb()
   const profile = activeArchiveId.value
   const categories = Object.fromEntries(wishCategories.map(value => [value,0]))
@@ -247,8 +253,8 @@ export async function sqliteWishOverview(today: string, category: string, pages:
     FROM wishlist WHERE ${scope}`
   const cte = `WITH wishes AS (SELECT *,CASE WHEN is_archived=1 THEN 'archived' WHEN status='fulfilled' THEN 'fulfilled'
     WHEN target_month IS NULL THEN 'someday' WHEN coalesce(json_extract(data,'$.local_details.targetDay'),target_month||'-31')<? THEN 'past' ELSE 'upcoming' END AS grp
-    FROM wishlist WHERE ${scope} AND (?='' OR category=?)) `
-  const args = [today,profile,category,category]
+    FROM wishlist WHERE ${scope} AND (?='' OR category=?) AND (? IS NULL OR json_extract(data,'$.category_id')=?) AND (? IS NULL OR is_archived=?) AND (? IS NULL OR status=?) AND substr(created_at,1,10) BETWEEN ? AND ?) `
+  const args = [today,profile,category,category,categoryId,categoryId,archived==null?null:Number(archived),Number(archived),status,status,dateFrom||'0001-01-01',dateTo||'9999-12-31']
   const [[totals], counts, grouped] = await Promise.all([
     db.select(statsQuery,[profile]),
     db.select(`SELECT category,count(*) AS total FROM wishlist WHERE ${scope} GROUP BY category`,[profile]),
@@ -347,7 +353,7 @@ export async function sqliteSocialTypeCounts({ person,archived,dateFrom,dateTo }
   [activeArchiveId.value,+archived,dateFrom??'0001-01-01',dateTo??'9999-12-31',person,person])
 }
 
-export async function sqliteSocialOverview({ date,type,person,archived,monthOnly,dateFrom,dateTo,page }) {
+export async function sqliteSocialOverview({ date,type,person,archived,monthOnly,dateFrom,dateTo,page,categoryId=null }) {
   const db = await openArchiveDb()
   const cte = `WITH people_scope AS (SELECT * FROM social_record s WHERE profile_id=? AND is_archived=? AND deleted_at IS NULL
     AND (?='' OR EXISTS(SELECT 1 FROM json_each(s.people) WHERE value=?))),
@@ -356,8 +362,8 @@ export async function sqliteSocialOverview({ date,type,person,archived,monthOnly
     yearly AS (SELECT * FROM filtered WHERE substr(record_date,1,4)=?),
     meetings AS (SELECT * FROM people_scope WHERE ?<>'' AND type IN ('meal','meet') AND substr(record_date,1,4)=?) `
   const binds = [activeArchiveId.value,+archived,person,person,type,type,date.slice(0,7),date.slice(0,4),person,date.slice(0,4)]
-  const listing = (monthOnly ? 'monthly' : 'filtered') + ' WHERE record_date BETWEEN ? AND ?'
-  const listingBinds = [...binds,dateFrom??'0001-01-01',dateTo??'9999-12-31']
+  const listing = (monthOnly ? 'monthly' : 'filtered')  + " WHERE record_date BETWEEN ? AND ? AND (? IS NULL OR json_extract(data,'$.category_id')=?)"
+  const listingBinds = [...binds,dateFrom??'0001-01-01',dateTo??'9999-12-31',categoryId,categoryId]
   const [[stats], topPeople, rows] = await Promise.all([
     db.select(cte + `SELECT (SELECT count(*) FROM ${listing}) AS total,(SELECT count(*) FROM monthly) AS monthlyCount,
       (SELECT round(sum(cost),2) FROM monthly) AS monthlyCost,(SELECT round(sum(cost),2) FROM yearly) AS yearlyCost,

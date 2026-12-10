@@ -34,6 +34,7 @@ let sequence = 0
 let running = false
 let disposed = false
 let committing = false
+let manuallyEdited = false
 let pendingCommit = []
 let savingScope
 let removed = []
@@ -181,6 +182,7 @@ function chooseFiles(event) {
 
 function queueFiles(files) {
   if (disposed || props.disabled || !files.length) return
+  manuallyEdited = true
   const available = Math.max(0, props.limit - items.value.length)
   addError.value = files.length > available ? `最多添加 ${props.limit} 张，超出的图片未加入。` : ''
   items.value.push(...files.slice(0, available).map(file => createItem(null, file)))
@@ -249,6 +251,7 @@ function retry(item) {
 }
 
 async function remove(item) {
+  manuallyEdited = true
   if (!item.staged) {
     let photo = { ...item.photo,caption:item.caption }
     if (!photo.fileId && imageKitPhotoId(photo.path)) {
@@ -356,7 +359,23 @@ function finishSave(success) {
   if (disposed && !success && !props.preserveDraft) cleanupInBackground()
 }
 
-defineExpose({ beginSave, finishSave, discard })
+function canFillArtwork() {
+  return props.artwork && !manuallyEdited && !items.value.length && !props.disabled && !disposed
+}
+
+async function fillArtwork(blob) {
+  if (!canFillArtwork()) return false
+  const item=createItem()
+  item.blob=blob
+  item.localPreview=URL.createObjectURL(blob)
+  item.preview=item.localPreview
+  item.imageKit=imageKitSettings.value
+  items.value.push(item)
+  await processQueue()
+  return items.value.find(row=>row.key===item.key)?.state==='ready'
+}
+
+defineExpose({ beginSave, finishSave, discard, canFillArtwork, fillArtwork })
 </script>
 
 <template>

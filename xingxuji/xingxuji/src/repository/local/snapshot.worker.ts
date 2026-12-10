@@ -29,7 +29,8 @@ self.onmessage = async ({ data: { operation, source } }) => {
       const tables = new Set(select("SELECT name FROM sqlite_schema WHERE type='table'").map(row => row.name))
       const records = Object.fromEntries(modules.map(table => [table,
         table === 'essay_record' && !tables.has(table) ? [] : select(`SELECT * FROM "${table}"`)]))
-      self.postMessage({ value: { version, records, photos:select('SELECT * FROM photo_files'), bindings:select('SELECT * FROM sync_binding') } })
+      self.postMessage({ value: { version, records, categories:tables.has('categories') ? select('SELECT * FROM categories') : [],
+        initializedCategories:select("SELECT key FROM archive_meta WHERE key LIKE 'category_defaults:%' AND value='1'").map(row=>row.key), photos:select('SELECT * FROM photo_files'), bindings:select('SELECT * FROM sync_binding') } })
     } finally { db.close() }
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) })

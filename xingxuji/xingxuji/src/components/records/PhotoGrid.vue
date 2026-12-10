@@ -30,21 +30,14 @@ const photos = computed(() => props.images.flatMap((image) => {
   return [{ url, path: photo.path, loadOriginal: typeof photo.loadOriginal === 'function' ? photo.loadOriginal : undefined,
     imageKit:Boolean(photo.imageKit), caption: typeof photo.caption === 'string' ? photo.caption : '' }]
 }))
-const desktop = ref(false)
 const mobileCols = computed(() => Math.max(1, Math.trunc(props.colsMobile) || 2))
 const desktopCols = computed(() => Math.max(1, Math.trunc(props.colsDesktop) || 3))
 const maxPhotos = computed(() => Math.max(1, Math.trunc(props.max) || 3))
-const shown = computed(() => photos.value.slice(0, props.preview
-  ? desktop.value ? Math.min(desktopCols.value,maxPhotos.value) : mobileCols.value
-  : maxPhotos.value))
-const hiddenCount = computed(() => photos.value.length - shown.value.length)
+const shown = computed(() => photos.value.slice(0, props.preview ? 3 : maxPhotos.value))
 const columns = computed(() => ({
   '--photo-cols-mobile': mobileCols.value,
   '--photo-cols-desktop': desktopCols.value,
 }))
-
-let breakpoint
-const updateBreakpoint = () => { desktop.value = Boolean(breakpoint?.matches) }
 
 const failed = ref(new Set())
 const tiles = ref([])
@@ -85,9 +78,6 @@ function openContext(index, event) {
   openPhoto(index, event.currentTarget)
 }
 onMounted(() => {
-  breakpoint = window.matchMedia?.('(min-width: 48rem)')
-  breakpoint?.addEventListener?.('change',updateBreakpoint)
-  updateBreakpoint()
   if (!viewportOnly) return
   observer = new IntersectionObserver(entries => {
     const visible = new Set(visibleTiles.value)
@@ -105,7 +95,7 @@ watchEffect(() => {
   observer.disconnect()
   for (const element of elements) observer.observe(element)
 },{ flush:'post' })
-onBeforeUnmount(() => { clearHold(); observer?.disconnect(); breakpoint?.removeEventListener?.('change',updateBreakpoint) })
+onBeforeUnmount(() => { clearHold(); observer?.disconnect() })
 
 async function closePhoto() {
   selected.value = null
@@ -131,13 +121,12 @@ watch(photos, (next) => {
 
 <template>
   <div v-if="photos.length" class="photo-grid grid gap-2 w-full min-w-0 relative overflow-hidden"
-    :class="{ 'photo-preview preview-thumbnails': preview }" :style="columns" role="group" :aria-label="preview ? `${photos.length} 张照片` : '照片'">
+    :class="{ 'list-photo-row': preview }" :style="columns" role="group" :aria-label="preview ? `${photos.length} 张照片` : '照片'">
     <div v-for="(image, index) in shown" :key="`${image.path || image.url}-${index}`" ref="tiles" :data-photo-index="index"
       class="photo-tile aspect-[4/3] rounded-lg overflow-hidden relative min-w-0">
       <OriginalPhoto v-if="!preview" :photo="image" :active="!viewportOnly || visibleTiles.has(String(index))" :label="image.caption || `照片 ${index + 1}`" @show="openPhoto(index,$event)" />
       <button v-else type="button" class="photo-button relative block h-full w-full" :class="{ 'photo-hold': openOnHold }"
-        :aria-label="hiddenCount && index === shown.length - 1
-          ? `查看第 ${index + 1} 张及其余 ${hiddenCount} 张照片` : `查看第 ${index + 1} 张照片`"
+        :aria-label="'查看第 ' + (index + 1) + ' 张照片'"
         :aria-description="image.caption || undefined" @click="openPhoto(index, $event.currentTarget)"
         @pointerdown="startHold(index, $event)" @pointermove="moveHold" @pointerup="clearHold" @pointerleave="clearHold"
         @pointercancel="clearHold" @contextmenu="openContext(index, $event)">
@@ -146,9 +135,9 @@ watch(photos, (next) => {
           :referrerpolicy="image.imageKit ? 'origin' : 'no-referrer'"
           @error="failPhoto(image)" />
         <span v-else class="photo-unavailable grid h-full w-full place-items-center" aria-hidden="true"><ImageOff /></span>
-        <span v-if="hiddenCount && index === shown.length - 1" class="photo-more" aria-hidden="true">+{{ hiddenCount }}</span>
       </button>
     </div>
+    <span v-if="preview && photos.length>3" class="photo-count">共{{ photos.length }}张</span>
     <Lightbox v-if="selected !== null" v-model:index="selected" :images="photos"
       @close="closePhoto" @image-error="failPhoto" />
   </div>
@@ -156,24 +145,30 @@ watch(photos, (next) => {
 
 <style scoped>
 .photo-grid { grid-template-columns: repeat(var(--photo-cols-mobile), minmax(0, 1fr)); }
-.photo-grid.photo-preview { grid-template-columns:repeat(var(--photo-cols-mobile),44px); }
 .photo-tile { background: var(--bg-elevated, var(--surface-alt)); }
 .photo-button:focus-visible { outline: 0.16rem solid var(--accent); outline-offset: -0.16rem; }
 .photo-hold { -webkit-touch-callout: none; touch-action: manipulation; }
 .photo-unavailable { color: var(--muted); }
-.photo-more {
-  position: absolute;
-  right: 0.35rem;
-  bottom: 0.35rem;
-  border-radius: 0.35rem;
-  padding: 0.12rem 0.42rem;
-  background: rgb(0 0 0 / 72%);
-  color: white;
-  font-weight: 650;
-  font-size: 0.9rem;
+.photo-grid.list-photo-row {
+  display:flex;
+  flex-wrap:nowrap;
+  align-items:center;
+  gap:6px;
+}
+.list-photo-row .photo-tile {
+  flex:0 1 44px;
+  width:44px;
+  aspect-ratio:1;
+}
+.photo-count {
+  flex:none;
+  margin-inline-start:auto;
+  white-space:nowrap;
+  color:var(--muted);
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
 }
 @media (min-width: 48rem) {
   .photo-grid { grid-template-columns: repeat(var(--photo-cols-desktop), minmax(0, 1fr)); }
-  .photo-grid.photo-preview { grid-template-columns:repeat(var(--photo-cols-desktop),44px); }
 }
 </style>

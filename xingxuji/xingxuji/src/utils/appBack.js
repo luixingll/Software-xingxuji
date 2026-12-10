@@ -1,5 +1,3 @@
-import { ref } from 'vue'
-
 export const primaryPages = new Set(['home','study','habits','records','smart-entry','wishlist','diary','report','profile','archive-settings'])
 
 function closeOverlay(doc) {
@@ -19,9 +17,6 @@ function closeOverlay(doc) {
 }
 
 export function createAppBack(router, notify, { now = Date.now, doc = document } = {}) {
-  const canGoBack = ref(false)
-  const position = () => router.options.history.state.position
-  let root = position()
   let firstExit = null
   let backing = false
   let guardTimer
@@ -34,9 +29,6 @@ export function createAppBack(router, notify, { now = Date.now, doc = document }
   const stop = router.afterEach((to, from, failure) => {
     resetPending()
     if (failure) return
-    const current = position()
-    if (root == null || to.name === 'home' || to.name !== from.name && primaryPages.has(to.name)) root = current
-    canGoBack.value = current > root
     firstExit = null
     notify('')
   })
@@ -45,12 +37,11 @@ export function createAppBack(router, notify, { now = Date.now, doc = document }
     if (closeOverlay(doc)) { firstExit = null; notify(''); return }
     if (backing) return
     const page = router.currentRoute.value
-    if (page.name !== 'home' && canGoBack.value) {
+    if (page.name !== 'home') {
       backing = true
       guardTimer = setTimeout(resetPending, 600)
-      router.back()
-    } else if (page.name !== 'home') {
-      void router.replace(page.meta?.backTo ?? { name: 'home' })
+      void router.replace(page.meta?.backTo ?? { name:'home' })
+
     } else if (exit && firstExit != null && now() - firstExit < 2000) {
       firstExit = null
       notify('')
@@ -61,5 +52,5 @@ export function createAppBack(router, notify, { now = Date.now, doc = document }
     }
   }
 
-  return { back, canGoBack, stop: () => { resetPending(); stop() } }
+  return { back, stop: () => { resetPending(); stop() } }
 }

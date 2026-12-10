@@ -1,24 +1,24 @@
 <script setup>
+import FilterBar from '../components/records/FilterBar.vue'
+import FilterEmpty from '../components/records/FilterEmpty.vue'
+import {useFilterStore,filterRange} from '../stores/useFilterStore.js'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Feather } from 'lucide-vue-next'
 import { activeArchiveId, subscribeEntries } from '../repository/index.ts'
 import { listEssays, readEssay, changeEssay } from '../repository/essay.ts'
-import { localDate } from '../lib/dates.js'
-import { wanxiangRange } from '../lib/wanxiang.js'
 import EssayCard from '../components/records/EssayCard.vue'
 import EssayEditor from '../components/records/EssayEditor.vue'
-import RecordDateFilter from '../components/records/RecordDateFilter.vue'
 import { recordKinds } from '../components/records/recordKinds.js'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
 import PageHeader from '../components/PageHeader.vue'
 
+const selectionFilter=useFilterStore('essay').state
 const route=useRoute(),router=useRouter()
 const id=computed(()=>route.params.id||'')
-const view=ref('active')
-const period=ref('all')
-const month=ref('')
+const trash=ref(false)
+const view=computed(()=>trash.value?'trash':selectionFilter.archived?'archived':'active')
 const rows=shallowRef([])
 const total=ref(0)
 const detail=ref(null)
@@ -30,7 +30,7 @@ const loading=ref(true)
 const busy=ref(false)
 let serial=0
 let unsubscribe
-const loadNext=page=>listEssays({view:view.value,page,...(view.value==='trash'?{}:wanxiangRange(period.value,month.value,localDate()))})
+const loadNext=page=>listEssays({view:view.value,page,...(view.value==='trash'?{}:{...filterRange(selectionFilter),categoryId:selectionFilter.categoryId})})
 
 async function refresh(background=false) {
   const request=++serial
@@ -46,14 +46,13 @@ async function refresh(background=false) {
   } catch(cause) { if(request===serial) error.value=cause.message || '无法加载随笔。' }
   finally { if(request===serial) loading.value=false }
 }
-watch([id,view,period,month],()=>refresh(),{immediate:true})
+watch([id,view,()=>JSON.stringify(selectionFilter)],()=>refresh(),{immediate:true})
 onMounted(()=>{unsubscribe=subscribeEntries(()=>refresh(true))})
 onUnmounted(()=>{serial++; unsubscribe?.()})
 
 function finish(row) {
   editing.value=null
   if(id.value) detail.value=row
-  else if(view.value!=='active'&&!row.is_archived) view.value='active'
   void refresh(true)
 }
 
@@ -87,24 +86,21 @@ function ask(row) {
     <template v-if="!id">
       <div class="flex flex-wrap items-end gap-2" aria-label="随笔筛选">
         <template v-if="view!=='trash'">
-          <RecordDateFilter v-model:period="period" v-model:month="month">
-            <span class="muted text-xs shrink-0">归档</span>
-            <button v-for="[key,label] in [['active','未归档'],['archived','已归档']]" :key="key" class="pill" type="button"
-              :aria-pressed="view===key" @click="view=key">{{ label }}</button>
-          </RecordDateFilter>
+          <FilterBar module="essay"/>
         </template>
         <button v-if="!activeArchiveId" class="btn btn-quiet min-h-11" type="button"
-          @click="view=view==='trash'?'active':'trash'">{{ view==='trash'?'返回随笔':'回收站' }}</button>
+          @click="trash=!trash">{{ view==='trash'?'返回随笔':'回收站' }}</button>
       </div>
     </template>
-    <h2 v-if="!id&&!loading&&!error&&total" class="text-sm font-semibold tabular-nums">共 {{ total }} 篇</h2>
+
+      <p v-if="!id && !trash && !loading && !error" class="muted text-sm tabular-nums" aria-label="记录统计">符合条件 {{ total }} 篇</p>
     <LoadState v-if="loading" state="loading" />
     <LoadState v-else-if="error&&!deleting" state="error" :message="error" @retry="refresh()" />
     <template v-else-if="id">
       <EssayCard v-if="detail" :row="detail" detail :busy="busy" @edit="editing={row:$event}" @archive="change($event,'archive')" @delete="ask" />
       <LoadState v-else state="empty" message="找不到这篇随笔。" />
     </template>
-    <LoadState v-else-if="!total" state="empty" :message="view==='trash'?'回收站没有随笔。':'暂无随笔。'" />
+    <p v-else-if="!total&&trash">回收站没有随笔。</p><FilterEmpty v-else-if="!total" module="essay"/>
     <PagedFeed v-else tag="ol" row-tag="li" list-class="record-feed" row-class="record-feed-row"
       :first="rows" :total="total" :load-page="loadNext">
       <template #default="{row}">
