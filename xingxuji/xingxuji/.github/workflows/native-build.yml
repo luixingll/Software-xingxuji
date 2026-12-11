@@ -27,6 +27,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: npm run check:spec
       - run: node scripts/native-version.mjs
       - run: npm run build
       - if: matrix.platform == 'android'

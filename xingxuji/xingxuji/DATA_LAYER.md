@@ -2,34 +2,7 @@
 
 ## 迁移顺序
 
-正式版 V1 使用 `public.entries` 存储各模块记录。本次对这张表执行原地迁移，保留记录 ID、账户、父子关系、原始创建时间和更新时间。数据库继续通过 `auth.uid()` 按账户隔离。
-
-| 顺序 | 文件 | 内容 |
-| --- | --- | --- |
-| 新项目先执行 | [001_xingxuji.sql](supabase/migrations/001_xingxuji.sql) | 初始表和 RLS |
-| 1 | [002_unified_records.sql](supabase/migrations/002_unified_records.sql) | ALTER、历史回填、约束、索引和模块视图 |
-| 2 | [003_record_statistics.sql](supabase/migrations/003_record_statistics.sql) | 数据库统计、日历分页和批量归档 |
-| 3 | [004_grouped_backup.sql](supabase/migrations/004_grouped_backup.sql) | V2 分组备份和 V1 兼容导入 |
-| 4 | [005_habit_windows.sql](supabase/migrations/005_habit_windows.sql) | 习惯时间窗口、打卡、统计与确认删除 |
-| 5 | [006_habit_backup.sql](supabase/migrations/006_habit_backup.sql) | V2 备份增加打卡窗口及准时结果 |
-| 6 | [007_calendar_checkins.sql](supabase/migrations/007_calendar_checkins.sql) | 日历打卡状态聚合和当日跨模块明细 |
-| 7 | [008_record_photos.sql](supabase/migrations/008_record_photos.sql) | 观影和旅行的照片字段、私有存储、权限和清理队列 |
-| 8 | [009_photo_backup.sql](supabase/migrations/009_photo_backup.sql) | V2 备份保留照片说明、存储路径与海报 |
-| 9 | [010_shared_tasks.sql](supabase/migrations/010_shared_tasks.sql) | 唯一可写的 `tasks` 表、原任务迁移、RLS、专注关联和两处查询 |
-| 10 | [011_task_backup.sql](supabase/migrations/011_task_backup.sql) | 任务与专注关联备份、首页动态和旧任务归档 |
-| 11 | [012_important_days.sql](supabase/migrations/012_important_days.sql) | 重要日的类型、年度重复、双模式排序与备份 |
-| 12 | [013_social_records.sql](supabase/migrations/013_social_records.sql) | 情谊物理表、索引、RLS、私有照片桶、人名补全与统计 |
-| 13 | [014_wanxiang_backup_and_reports.sql](supabase/migrations/014_wanxiang_backup_and_reports.sql) | 万象留痕备份分组、首页动态和日历接入 |
-| 14 | [015_social_custom_types.sql](supabase/migrations/015_social_custom_types.sql) | 情谊记录的自定义类型、字段校验与备份兼容 |
-| 15 | [016_wishlist.sql](supabase/migrations/016_wishlist.sql) | 星愿罐两表、权限、私有照片、聚合分页与实现事务 |
-| 16 | [017_diary.sql](supabase/migrations/017_diary.sql) | 朝夕簿、每天一篇、隐私、私有照片、聚合统计与日历搜索 |
-| 17 | [018_profiles.sql](supabase/migrations/018_profiles.sql) | 个人资料、注册补建、公开头像的所有者写入权限与个人记录计数 |
-| 18 | [019_focus_history_groups.sql](supabase/migrations/019_focus_history_groups.sql) | 专注历史按任务与科目标签分组，数据库求和、归档范围与分页 |
-| 19 | [020_review_reports.sql](supabase/migrations/020_review_reports.sql) | 月度和年度回望、上期对比、愿望两条日期索引 |
-| 20 | [021_chinese_calendar.sql](supabase/migrations/021_chinese_calendar.sql) | 阴阳历字段组、旧日期回填、任务完成状态与当日记录查询 |
-| 21 | [022_password_recovery_limits.sql](supabase/migrations/022_password_recovery_limits.sql) | 找回密码请求的服务端冷却与每邮箱滚动限流 |
-
-已执行过 001 的项目从 002 开始，每个文件完整执行一次。先导出 V1 备份，随后连续执行迁移并部署同版本前端。V1 已打开的页面需要刷新，V1 的专注和运动表单仍会写旧分钟列。
+按 `supabase/migrations/` 的编号升级。原地迁移保留记录 ID、账号、父子关系和原始时间。已有库的分步发布顺序见 [部署说明](deploy/星序集-部署说明.md)。
 
 ## 字段说明
 
