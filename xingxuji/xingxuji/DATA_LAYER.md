@@ -17,7 +17,7 @@
 | `user_id` | `uuid NOT NULL`，当前 JWT 用户 | 记录归属，读写受 RLS 限制 |
 | `id`、`kind` | `uuid`、`text` | 记录标识、模块类型 |
 | `record_date` | `date NOT NULL`，北京时间当天 | 业务日期。专注历史按创建时间转北京时间回填，打卡和其他模块保留已保存的业务日期。列表、打卡、时长统计用此字段 |
-| `created_record_date` | 生成列 `date NOT NULL` | 由 `created_at` 换算北京时间。今日新增与今日动态按此日期归属，补录过去的阅读或运动当日仍算一次新增 |
+| `created_record_date` | 生成列 `date NOT NULL` | 由 `created_at` 换算北京时间，用于兼容旧数据接口。现行首页按业务日期统计 |
 | `created_at`、`updated_at` | `timestamptz NOT NULL` | 创建时间、更新时间和同日排序 |
 | `duration_sec` | `integer NOT NULL DEFAULT 0` | 专注和运动的时长，单位秒。旧 `duration` 为分钟，按 `round(coalesce(duration, 0) * 60)` 回填；V1 备份也接受 `duration_min` |
 | `duration_min` | 生成列 `numeric` | 展示时由秒换算。旧 `duration` 列保留为同样的只读分钟别名 |
@@ -43,7 +43,8 @@
 
 ```sql
 select public.focus_stats_v2();
-select public.dashboard_stats_v2(1);
+select public.dashboard_stats_v3(1);
+select public.dashboard_activity_page(1);
 select public.book_stats_v2();
 select public.exercise_stats_v2(date '2026-11-01');
 select public.habit_stats_v3(date '2026-11-01', date '2026-11-16', array[]::uuid[]);
@@ -53,7 +54,7 @@ select public.social_overview(date '2026-11-20', null, '小林', false, false, 1
 select public.social_people('林');
 ```
 
-首页调用的 `dashboard_stats_v2` 直接使用 `focus_stats_v2` 的结果，自习页也使用同一函数。今日打卡按 `habit_checkins.record_date` 计数。今日新增统计阅读、运动、观影、旅行和情谊。今日动态按创建时间倒序，包含当日新增的专注、任务、习惯、打卡、重要日及五类生活记录。常规列表每页 30 条，默认当天及之前 29 天，可以调整或清空筛选范围。情谊列表可切换全部或本月。
+首页的 `dashboard_stats_v3` 复用 `focus_stats_v2`。今日留痕统计阅读、运动、观影、旅行、情谊和随笔。今日动态按北京时间业务日期收录，创建时间用于排序。待办使用 `plan_date`，日记使用 `entry_date`，其余记录使用 `record_date`。现行网页版分页入口为 `dashboard_activity_page`。常规列表每页 30 条，默认当天及之前 29 天，可以调整或清空筛选范围。情谊列表可切换全部或本月。
 
 `social_overview` 使用 `record_date` 匹配月份和年份。列表总数与本月条数使用相同的类型、参与人和归档条件。查询「今年见面」按当前参与人统计聚餐和见面，取这些记录的最大日期。「常往来」按今年已筛选记录中的人名计数。花费使用数据库的 `SUM(cost)`，未填写时结果为空，零元仍计入。人名补全按最近记录日期返回本账户至多 16 个匹配姓名。
 
@@ -89,4 +90,4 @@ select public.social_people('林');
 - 旧专注的 1 分钟回填为 60 秒，页面显示「1分」。
 - 北京时间 07:00 的创建时间即使对应前一日 UTC，也归到北京时间当天。
 - 归档昨日专注会减少累计，以及包含昨日的本周或本月。今日专注保持原值；周一归档上周日的记录不会影响本周。
-- 今日新增计五类生活记录，今日动态同时包含其他模块当天新增的记录。
+- 今日留痕计六类生活记录。补录过去业务日期的记录时，检查它归入对应日期。

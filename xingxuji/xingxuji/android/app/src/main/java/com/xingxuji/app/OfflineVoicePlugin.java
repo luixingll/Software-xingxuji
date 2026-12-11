@@ -13,10 +13,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import org.json.JSONObject;
 import org.vosk.Model;
 import org.vosk.Recognizer;
@@ -26,7 +23,10 @@ import org.vosk.Recognizer;
 })
 public class OfflineVoicePlugin extends Plugin {
     private static final int SAMPLE_RATE = 16000;
-    private static final String MODEL = "vosk-model-small-cn-0.22";
+    private OfflineVoiceModel voiceModel;
+    private String phase = "missing";
+    private long bytes;
+    private boolean installing;
     private Recording active;
 
     private static final class Recording {
@@ -42,8 +42,83 @@ public class OfflineVoicePlugin extends Plugin {
         }
     }
 
+    @Override
+    public void load() {
+        voiceModel = new OfflineVoiceModel(getContext());
+        phase = voiceModel.installed() ? "ready" : "missing";
+    }
+
+    private JSObject modelState() {
+        JSObject result = new JSObject();
+        result.put("phase", phase);
+        result.put("bytes", bytes);
+        result.put("total", OfflineVoiceModel.BYTES);
+        return result;
+    }
+
+    private synchronized void progress(String nextPhase, long nextBytes) {
+        phase = nextPhase;
+        bytes = nextBytes;
+        notifyListeners("voiceModelProgress", modelState());
+    }
+
+    @PluginMethod
+    public synchronized void modelStatus(PluginCall call) {
+        call.resolve(modelState());
+    }
+
+    @PluginMethod
+    public synchronized void downloadModel(PluginCall call) {
+        if (installing || active != null) {
+            call.reject("语音包或语音输入正在使用。");
+            return;
+        }
+        if (voiceModel.installed()) {
+            call.resolve(modelState());
+            return;
+        }
+        installing = true;
+        progress("downloading", 0);
+        new Thread(() -> {
+            String error = null;
+            try { voiceModel.install(this::progress); }
+            catch (IOException failure) {
+                String detail = failure.getMessage();
+                error = detail != null && detail.matches(".*[\\u4e00-\\u9fff].*")
+                    ? detail : "无法下载语音包，请联网后重试。";
+            }
+            catch (Exception failure) { error = "无法校验语音包，请重新下载。"; }
+            synchronized (this) {
+                installing = false;
+                progress(error == null ? "ready" : "missing", 0);
+                if (error == null) call.resolve(modelState());
+                else call.reject(error);
+            }
+        }, "xingxuji-voice-model").start();
+    }
+
+    @PluginMethod
+    public synchronized void deleteModel(PluginCall call) {
+        if (installing || active != null) {
+            call.reject("请在下载或录音结束后删除语音包。");
+            return;
+        }
+        try {
+            voiceModel.delete();
+            progress("missing", 0);
+            call.resolve(modelState());
+        } catch (IOException failure) {
+            progress(voiceModel.installed() ? "ready" : "missing", 0);
+            call.reject("无法删除语音包，请重试。");
+        }
+    }
+
     @PluginMethod
     public synchronized void start(PluginCall call) {
+        if (installing || !voiceModel.installed()) {
+            call.reject("请先联网下载离线语音包。");
+            return;
+        }
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             call.reject("麦克风权限未开启");
             return;
@@ -97,7 +172,7 @@ public class OfflineVoicePlugin extends Plugin {
 
     @android.annotation.SuppressLint("MissingPermission")
     private String recognizeRecording(Recording recording) throws Exception {
-        File root = extractModel();
+        File root = voiceModel.directory();
         if (recording.stopped) return "";
         StringBuilder transcript = new StringBuilder();
         try (Model model = new Model(root.getPath()); Recognizer decoder = new Recognizer(model, SAMPLE_RATE)) {
@@ -135,28 +210,4 @@ public class OfflineVoicePlugin extends Plugin {
         transcript.append(text);
     }
 
-    private File extractModel() throws IOException {
-        File support = new File(getContext().getNoBackupFilesDir(), "speech");
-        File root = new File(support, MODEL);
-        File ready = new File(root, ".ready");
-        if (ready.isFile()) return root;
-        String prefix = root.getCanonicalPath() + File.separator;
-        try (ZipInputStream zip = new ZipInputStream(getContext().getAssets().open("speech/" + MODEL + ".zip"))) {
-            byte[] buffer = new byte[65536];
-            for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
-                File target = new File(support, entry.getName());
-                if (target.equals(root) && entry.isDirectory()) continue;
-                if (!target.getCanonicalPath().startsWith(prefix)) throw new IOException("Invalid speech asset");
-                File directory = entry.isDirectory() ? target : target.getParentFile();
-                if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Speech directory");
-                if (entry.isDirectory()) continue;
-                try (FileOutputStream file = new FileOutputStream(target)) {
-                    for (int count; (count = zip.read(buffer)) != -1;) file.write(buffer, 0, count);
-                }
-            }
-        }
-        if (!new File(root, "am/final.mdl").isFile()) throw new IOException("Incomplete speech asset");
-        if (!ready.createNewFile() && !ready.isFile()) throw new IOException("Speech marker");
-        return root;
-    }
 }

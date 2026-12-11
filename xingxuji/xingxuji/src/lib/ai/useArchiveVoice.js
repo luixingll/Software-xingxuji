@@ -1,11 +1,11 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
 import { App } from '@capacitor/app'
 import { appStore } from '../../stores/appStore.js'
+import { androidVoice, useVoiceModel } from './useVoiceModel.js'
 
 const language='zh-CN'
-const androidVoice=registerPlugin('OfflineVoice')
 
 export function useArchiveVoice(onTranscript) {
   const available=ref(false)
@@ -13,6 +13,7 @@ export function useArchiveVoice(onTranscript) {
   const recording=ref(false)
   const starting=ref(false)
   const error=ref('')
+  const voiceModel=useVoiceModel()
   let plugin, Recognition, resumeListener, windows=false, session, disposed=false
   const android=appStore.platform.mobileOS==='android'
   const nativeOptions={language,preferLegacyRecognizer:appStore.platform.mobileOS==='ios',useOnDeviceRecognition:true}
@@ -133,10 +134,17 @@ export function useArchiveVoice(onTranscript) {
     } finally { finish(run) }
   }
 
-  async function toggle() {
-    if(session) { await stop();return }
+  async function start() {
+    if(session) return
     if(!available.value||denied.value||disposed) return
     error.value=''
+    if(voiceModel.available && voiceModel.state.phase!=='ready') {
+      if(!voiceModel.busy.value) {
+        await voiceModel.download()
+        if(!disposed) error.value=voiceModel.state.error || '语音包已就绪，再长按一次开始录音。'
+      }
+      return
+    }
     const run={text:'',handlers:[]}
     session=run
     recording.value=true
@@ -174,7 +182,8 @@ export function useArchiveVoice(onTranscript) {
   }
 
   function refreshPermissions() {
-    if (!document.hidden && !session) void prepare()
+    if (document.hidden) void stop(false)
+    else if (!session) void prepare()
   }
   onMounted(()=>{
     void prepare()
@@ -190,5 +199,5 @@ export function useArchiveVoice(onTranscript) {
     if(resumeListener) void resumeListener.remove().catch(()=>{})
     void stop(false)
   })
-  return {available,denied,recording,starting,error,toggle,stop}
+  return {available,denied,recording,starting,error,voiceModel,start,stop}
 }

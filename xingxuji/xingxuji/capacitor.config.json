@@ -2,6 +2,23 @@
   "appId": "com.xingxuji.app",
   "appName": "星序集",
   "webDir": "dist",
+  "android": {
+    "includePlugins": [
+      "@aparajita/capacitor-secure-storage",
+      "@capacitor-community/sqlite",
+      "@capacitor/app",
+      "@capacitor/app-launcher",
+      "@capacitor/browser",
+      "@capacitor/camera",
+      "@capacitor/file-transfer",
+      "@capacitor/filesystem",
+      "@capacitor/haptics",
+      "@capacitor/local-notifications",
+      "@capacitor/share",
+      "@capacitor/splash-screen",
+      "@capgo/capacitor-speech-recognition"
+    ]
+  },
   "server": {
     "androidScheme": "https"
   },

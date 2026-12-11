@@ -181,8 +181,10 @@ pub fn smart_entry_cancel(state: State<'_,Inference>) {
 }
 
 #[tauri::command]
-pub async fn smart_entry_parse(app: AppHandle,state:State<'_,Inference>,model_id:String,prompt:String) -> Result<String,String> {
-    if prompt.is_empty()||prompt.len()>32_000 { return Err("拾录输入长度无效。".into()); }
+pub async fn smart_entry_parse(app: AppHandle,state:State<'_,Inference>,model_id:String,prompt:String,enable_thinking:bool) -> Result<String,String> {
+    if enable_thinking || prompt.is_empty() || prompt.len()>32_000 {
+        return Err("拾录输入参数无效。".into());
+    }
     let dir=directory(&app)?;
     let entry=model_entry(&model_id)?;
     let filename=format!("{}.gguf",entry.id);
@@ -276,7 +278,8 @@ async fn run_inference(exe:&PathBuf,model:&PathBuf,prompt:&str,mut cancel:onesho
     let mut cmd=Command::new(exe);
     cmd.args(["--offline","--no-conversation","--no-display-prompt","--simple-io"])
         .arg("--model").arg(model).arg("--file").arg(input.path())
-        .args(["--ctx-size","2048","--threads","4","--n-predict","512","--temp","0.1","--top-p","0.9","--n-gpu-layers","0"])
+        .args(["--ctx-size","4096","--threads","4","--n-predict","512","--temp","0.1","--top-p","0.9","--n-gpu-layers","0",
+            "--reasoning","off","--json-schema",r#"{"type":"object"}"#])
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     if let Some(path)=exe.parent() { cmd.current_dir(path); }
     for (key,_) in std::env::vars_os() {

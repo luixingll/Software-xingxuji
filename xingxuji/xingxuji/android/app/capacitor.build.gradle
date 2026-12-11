@@ -22,7 +22,6 @@ dependencies {
     implementation project(':capacitor-share')
     implementation project(':capacitor-splash-screen')
     implementation project(':capgo-capacitor-speech-recognition')
-    implementation project(':llama-cpp-capacitor')
 
 }
 

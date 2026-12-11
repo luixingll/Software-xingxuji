@@ -3,13 +3,13 @@ $project = Split-Path -Parent $PSScriptRoot
 if (![Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
   throw 'This full desktop build packages the Windows x64 inference runtime.'
 }
-$archive = Join-Path $project 'src-tauri/resources/llama-b7688.zip'
+$archive = Join-Path $project 'src-tauri/resources/llama-b9723.zip'
 $runtime = Join-Path $project 'src-tauri/resources/llama'
-$sha = 'A71E0EDBA51EB26DE94B65D3C7FDE8C93A6D12D47C4F0E6623B01D215CDCE9D8'
+$sha = '7E06B256252A799C3DC1E9DB97C8D79E1903A12F43EC6E18F1502BB5673551BD'
 if (!(Test-Path -LiteralPath $archive)) {
   New-Item -ItemType Directory -Path (Split-Path -Parent $archive) -Force | Out-Null
   $pending = "$archive.part"
-  Invoke-WebRequest -Uri 'https://github.com/ggml-org/llama.cpp/releases/download/b7688/llama-b7688-bin-win-cpu-x64.zip' -OutFile $pending
+  Invoke-WebRequest -Uri 'https://github.com/ggml-org/llama.cpp/releases/download/b9723/llama-b9723-bin-win-cpu-x64.zip' -OutFile $pending
   if ((Get-FileHash -LiteralPath $pending).Hash -ne $sha) { throw 'Invalid llama.cpp release checksum.' }
   Move-Item -LiteralPath $pending -Destination $archive
 }

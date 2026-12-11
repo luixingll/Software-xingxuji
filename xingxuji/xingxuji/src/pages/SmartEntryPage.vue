@@ -33,7 +33,19 @@ const issues = computed(()=>(edit.value || session.result)?.warnings??[])
 const voice=useArchiveVoice(transcript=>{
   session.source=[session.source.trim(),transcript].filter(Boolean).join('\n').slice(0,archiveSourceLimit)
 })
-const voiceHint=computed(()=>voice.denied.value?'麦克风权限未开启':voice.available.value?'语音输入':'设备的离线语音识别不可用')
+const voiceHint=computed(()=>voice.denied.value?'麦克风权限未开启':voice.available.value?'按住录音，松开结束，最长 60 秒':'设备的离线语音识别不可用')
+let voicePointer
+function holdVoice(event) {
+  if (!event.isPrimary || event.button!==0 || voicePointer!==undefined) return
+  voicePointer=event.pointerId
+  event.currentTarget.setPointerCapture(event.pointerId)
+  void voice.start()
+}
+function releaseVoice(event) {
+  if (event.pointerId!==voicePointer) return
+  voicePointer=undefined
+  void voice.stop(event.type==='pointerup')
+}
 const inputLocked=computed(()=>!archiveReady.value || Boolean(current.value||session.result||busy.value))
 const habitDraft = computed(()=>edit.value || session.result)
 const canCreateHabit = computed(()=>habitDraft.value?.module==='habit_checkin' && habitDraft.value.hardErrors.includes('habit_name'))
@@ -204,18 +216,24 @@ function useNewHabit(habit) {
         </label>
         <div class="flex flex-wrap items-center gap-2">
           <span :title="voiceHint" :tabindex="voice.denied.value ? 0 : undefined">
-            <button class="btn btn-quiet" type="button" :disabled="inputLocked || !voice.available.value || voice.denied.value"
-              :aria-label="voice.recording.value?'停止录音':voice.denied.value?voiceHint:'语音输入'" @click="voice.toggle">
+            <button class="btn btn-quiet select-none touch-none" type="button" :disabled="inputLocked || !voice.available.value || voice.denied.value"
+              :aria-label="voiceHint" :aria-pressed="voice.recording.value"
+              @pointerdown="holdVoice" @pointerup="releaseVoice" @pointercancel="releaseVoice"
+              @lostpointercapture="releaseVoice" @contextmenu.prevent
+              @keydown.space.prevent="!$event.repeat && voice.start()" @keyup.space.prevent="voice.stop()"
+              @keydown.enter.prevent="!$event.repeat && voice.start()" @keyup.enter.prevent="voice.stop()"
+              @blur="voice.stop()">
               <MicOff v-if="voice.denied.value" :size="18" aria-hidden="true" />
               <Mic v-else :size="18" aria-hidden="true" />
-              {{ voice.recording.value?'停止录音':'语音输入' }}
+              {{ voice.recording.value?'松开结束':'按住说话' }}
             </button>
           </span>
           <button class="btn btn-primary" :disabled="inputLocked || !session.source.trim() || voice.recording.value"
             type="submit">{{ current?'正在解析…':'发送解析' }}</button>
           <button v-if="current" class="btn btn-quiet" type="button" @click="cancel">取消解析</button>
         </div>
-        <p v-if="voice.starting?.value" class="muted text-sm" role="status">正在准备麦克风…</p>
+        <p v-if="voice.voiceModel.busy.value" class="muted text-sm" role="status">正在准备离线语音包，可在模型管理查看进度。</p>
+        <p v-else-if="voice.starting.value" class="muted text-sm" role="status">正在准备麦克风…</p>
         <p v-else-if="voice.error.value" class="muted text-sm" role="status">{{ voice.error.value }}</p>
         <p v-else-if="voice.denied.value" class="muted text-sm">请在系统应用权限中开启麦克风。</p>
     </form>

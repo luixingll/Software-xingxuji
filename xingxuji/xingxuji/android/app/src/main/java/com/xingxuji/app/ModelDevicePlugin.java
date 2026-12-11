@@ -76,11 +76,13 @@ public class ModelDevicePlugin extends Plugin {
         }, "xingxuji-archive-hash").start();
     }
 
-    private File modelDirectory() throws IOException {
-        File base = new File(getContext().getNoBackupFilesDir(), "archive-models");
+    static File modelDirectory(Context context) throws IOException {
+        File base = new File(context.getNoBackupFilesDir(), "archive-models");
         if (!base.isDirectory() && !base.mkdirs()) throw new IOException("Model directory");
         return base;
     }
+
+    private File modelDirectory() throws IOException { return modelDirectory(getContext()); }
 
     @PluginMethod
     public void capacity(PluginCall call) {
@@ -110,7 +112,7 @@ public class ModelDevicePlugin extends Plugin {
     @PluginMethod
     public synchronized void downloadModel(PluginCall call) {
         String modelId = call.getString("modelId", "");
-        if (active != null || !modelId.matches("qwen25-[a-z0-9-]+")) {
+        if (active != null || !modelId.matches("qwen35-(08b|2b)-q4km")) {
             call.reject("无法启动模型下载，请稍后再试。");
             return;
         }
@@ -131,10 +133,10 @@ public class ModelDevicePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
-    private JSONObject modelEntry(String modelId) throws Exception {
+    static JSONObject modelEntry(Context context, String modelId) throws Exception {
         StringBuilder raw = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getContext().getAssets().open("public/model-manifest.json"), StandardCharsets.UTF_8))) {
+                context.getAssets().open("public/model-manifest.json"), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) raw.append(line);
         }
@@ -149,7 +151,7 @@ public class ModelDevicePlugin extends Plugin {
     private void runDownload(PluginCall call, String modelId, Transfer transfer) {
         String sha256 = null;
         try {
-            JSONObject model = modelEntry(modelId);
+            JSONObject model = modelEntry(getContext(), modelId);
             File partial = new File(modelDirectory(), modelId + ".gguf.part");
             long total = model.getLong("file_size_bytes");
             long prefix = partial.length();
@@ -159,8 +161,8 @@ public class ModelDevicePlugin extends Plugin {
             String[] sources = {model.optString("android_download_url"), model.getString("download_url")};
             for (String source : sources) {
                 if (transfer.paused) break;
-                if (!source.startsWith("https://modelscope.cn/models/Qwen/") &&
-                        !source.startsWith("https://huggingface.co/Qwen/")) continue;
+                if (!source.startsWith("https://modelscope.cn/models/unsloth/") &&
+                        !source.startsWith("https://huggingface.co/unsloth/")) continue;
                 try {
                     downloadFrom(source, partial, total, transfer, digest);
                     if (partial.length() == total) {
@@ -186,7 +188,7 @@ public class ModelDevicePlugin extends Plugin {
         String modelId = call.getString("modelId", "");
         new Thread(() -> {
             try {
-                long total = modelEntry(modelId).getLong("file_size_bytes");
+                long total = modelEntry(getContext(), modelId).getLong("file_size_bytes");
                 File file = new File(modelDirectory(), modelId + ".gguf");
                 if (file.length() != total) throw new IOException("Invalid model size");
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");

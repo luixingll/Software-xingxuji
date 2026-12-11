@@ -40,6 +40,3 @@ project(':capacitor-splash-screen').projectDir = new File('../node_modules/@capa
 
 include ':capgo-capacitor-speech-recognition'
 project(':capgo-capacitor-speech-recognition').projectDir = new File('../node_modules/@capgo/capacitor-speech-recognition/android')
-
-include ':llama-cpp-capacitor'
-project(':llama-cpp-capacitor').projectDir = new File('../node_modules/llama-cpp-capacitor/android')

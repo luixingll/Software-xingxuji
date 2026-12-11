@@ -7,8 +7,11 @@ android {
         applicationId "com.xingxuji.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2001001
-        versionName "2.1.1"
+        versionCode 2002000
+        versionName "2.2.0"
+        ndk {
+            abiFilters "arm64-v8a"
+        }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,7 +25,22 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('archive-engine/jni'))
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/libarchive-engine.so']
+        }
+    }
 }
+
+tasks.register('prepareArchiveEngine', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'node', 'scripts/prepare-android-llama.mjs'
+    inputs.file new File(workingDir, 'scripts/prepare-android-llama.mjs')
+    outputs.dir layout.buildDirectory.dir('archive-engine/jni')
+}
+tasks.named('preBuild').configure { dependsOn 'prepareArchiveEngine' }
 
 repositories {
     flatDir{

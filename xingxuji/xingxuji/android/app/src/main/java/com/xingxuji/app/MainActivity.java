@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OngoingFocusPlugin.class);
         registerPlugin(DailyRemindersPlugin.class);
         registerPlugin(ModelDevicePlugin.class);
+        registerPlugin(ArchiveEnginePlugin.class);
         registerPlugin(OfflineVoicePlugin.class);
         registerPlugin(IsbnScannerPlugin.class);
         super.onCreate(state);

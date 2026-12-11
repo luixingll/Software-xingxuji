@@ -1,8 +1,9 @@
 import { computed, reactive } from 'vue'
 import { localArchiveBuild } from './archiveBuild.js'
 import { modelPlatform } from './modelPlatform.js'
+import { appStore } from '../../stores/appStore.js'
 
-const defaultId = 'qwen25-15b-q4km'
+const platformId = () => appStore.platform.desktop ? 'desktop' : appStore.platform.mobileOS
 const preference = 'xingxuji:model-download'
 const selectionKey = 'xingxuji:selected-model'
 const entries = reactive({})
@@ -60,12 +61,14 @@ async function getManifest() {
   const {models}=await response.json()
   if (!Array.isArray(models) || !models.length ||
       new Set(models.map(model=>model?.id)).size!==models.length || models.some(model=>
-        !model || !/^qwen25-[a-z0-9-]+$/.test(model.id) || !model.display_name ||
+        !model || !/^qwen(?:25|35)-[a-z0-9-]+$/.test(model.id) || !model.display_name ||
         !/^[0-9a-f]{64}$/.test(model.sha256) || !Number.isSafeInteger(model.file_size_bytes) ||
-        model.file_size_bytes<=0 || !/^https:\/\/huggingface\.co\/Qwen\//.test(model.download_url))) {
+        model.file_size_bytes<=0 || !/^https:\/\/huggingface\.co\/(Qwen|unsloth)\//.test(model.download_url))) {
     throw new Error('模型清单无效。')
   }
-  return models
+  const supported=models.filter(model=>model.platforms.includes(platformId()))
+  if (!supported.length) throw new Error('本机暂无兼容模型。')
+  return supported
 }
 
 async function inspect(model) {
@@ -105,7 +108,7 @@ async function initialize() {
       state.selectedId=Object.hasOwn(entries,saved)?saved:
         rows.find(row=>row.status==='paused')?.model.id ??
         rows.find(row=>row.status==='ready')?.model.id ??
-        models.find(model=>model.id===defaultId)?.id ?? models[0].id
+        (platformId()==='android' ? models[0] : models.at(-1)).id
       state.initialized=true
       if(state.status==='paused' && !previousState(state.model)?.paused) void resume()
     } catch(cause) {

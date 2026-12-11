@@ -6,6 +6,7 @@ import CenteredDialog from '../components/CenteredDialog.vue'
 import { isNativeApp } from '../utils/platform.ts'
 import { useModelManager } from '../lib/ai/useModelManager.js'
 import { releaseArchiveModel } from '../lib/ai/archiveInference.js'
+import { useVoiceModel } from '../lib/ai/useVoiceModel.js'
 
 const manager=useModelManager()
 const route=useRoute()
@@ -13,6 +14,14 @@ const { state,statusLabel }=manager
 const confirmOpen=ref(false)
 const error=ref('')
 const working=ref(false)
+const voice=useVoiceModel()
+const voiceState=voice.state
+const voiceBusy=voice.busy
+const voiceDelete=ref(false)
+const voiceStatus=computed(()=>({
+  missing:'尚未下载', downloading:'正在下载语音包', verifying:'正在校验 SHA-256',
+  extracting:'正在解压', ready:'已下载并校验，可离线使用',
+}[voiceState.phase]))
 const blocked=computed(()=>!state.initialized||!state.supported||state.busy||working.value)
 const canDownload=computed(()=>!blocked.value && !['ready','paused'].includes(state.status))
 const canDelete=computed(()=>!blocked.value && (state.installed||state.hasPartial||['damaged','paused'].includes(state.status)))
@@ -68,6 +77,30 @@ async function confirmDelete() {
       </div>
       <p v-if="error || state.error" class="status-error" role="alert">{{ error || state.error }}</p>
     </section>
+    <section v-if="voice.available" class="panel grid gap-3 p-5" aria-label="离线语音包">
+      <h2>中文离线语音包</h2>
+      <p class="muted text-sm">约 42 MB，首次下载需要联网。</p>
+      <p role="status">{{ voiceStatus }}</p>
+      <div v-if="voiceBusy" class="grid gap-1">
+        <progress v-if="voiceState.phase==='extracting'" class="w-full" aria-label="语音包解压中" />
+        <template v-else>
+          <progress class="w-full" :aria-label="voiceStatus" :max="voiceState.total || 1" :value="voiceState.bytes" />
+          <span class="muted text-sm">{{ Math.floor(100 * voiceState.bytes / (voiceState.total || 1)) }}%</span>
+        </template>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary" :disabled="voiceBusy || voiceState.phase==='ready'" @click="voice.download">下载语音包</button>
+        <button type="button" class="btn btn-quiet" :disabled="voiceBusy || voiceState.phase!=='ready'" @click="voiceDelete=true">删除语音包</button>
+      </div>
+      <p v-if="voiceState.error" class="status-error" role="alert">{{ voiceState.error }}</p>
+    </section>
+    <CenteredDialog v-if="voiceDelete" title="删除离线语音包？" @close="voiceDelete=false">
+      <p class="muted">下次使用语音输入需要重新联网下载。</p>
+      <div class="centered-dialog-actions">
+        <button type="button" class="btn btn-quiet" autofocus @click="voiceDelete=false">取消</button>
+        <button type="button" class="btn btn-danger" @click="voiceDelete=false; voice.remove()">确认删除</button>
+      </div>
+    </CenteredDialog>
     <CenteredDialog v-if="confirmOpen" title="删除本地模型？" @close="confirmOpen=false">
       <p class="muted">将清除 {{ state.model?.display_name }} 的本地文件和下载缓存。</p>
       <div class="centered-dialog-actions">

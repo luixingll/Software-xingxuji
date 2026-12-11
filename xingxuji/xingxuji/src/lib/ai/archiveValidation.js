@@ -108,6 +108,12 @@ const enumEvidence={
 }
 function extractJson(raw) {
   if(typeof raw!=='string') return raw
+  raw=raw.trimStart()
+  while (/^<think>/i.test(raw)) {
+    const end=raw.toLowerCase().indexOf('</think>')
+    if (end<0) return null
+    raw=raw.slice(end+'</think>'.length).trimStart()
+  }
   let start=-1,depth=0,quoted=false,escape=false
   for(let index=0;index<raw.length;index++) {
     const char=raw[index]
@@ -217,11 +223,13 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
         fields[key]=candidate.flatMap(row=>{
           const item=included(row?.item)
           const amount=row?.amount==null?NaN:Number(row.amount)
-          const currency=typeof row?.currency==='string'?row.currency.toUpperCase():'CNY'
+          const units=String(row?.currency??'').trim().toUpperCase()
+          const currency={元:'CNY',人民币:'CNY',块:'CNY',RMB:'CNY',美元:'USD',欧元:'EUR',日元:'JPY'}[units]||units||'CNY'
           const foreignCurrency={USD:/美元|USD/,EUR:/欧元|EUR/,JPY:/日元|JPY/}
           const linked=item&&normalized.split(/[。；;！!？，,／\n]/).some(part=>compact(part).includes(compact(item)) &&
             (currency==='CNY'||Object.hasOwn(foreignCurrency,currency)&&foreignCurrency[currency].test(part)) &&
-            numericCandidates(part,'expense').includes(amount))
+            (numericCandidates(part,'expense').includes(amount) ||
+              [...part.matchAll(/([\d.]+)\s*(?:元|块|人民币|美元|欧元|日元)/g)].some(match=>Number(match[1])===amount)))
           if(!linked) {
             warn(key,'有花费明细无法在原文核实，请人工确认。')
             return []
@@ -253,7 +261,7 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
       .replace(/^.*?(?:提醒我|记得|别忘了?|待办[:：]?)/,'').trim()||null
     fields.title=/^(任务|事情|要做|安排)$/.test(summary??'')?null:summary
   }
-  if(module==='habit_checkin'&&!fields.habit_name) {
+  if(module==='habit_checkin'&&(!fields.habit_name||/^打卡$/.test(fields.habit_name))) {
     fields.habit_name=habits.find(habit=>habit.title&&compact(normalized).includes(compact(habit.title)))?.title ??
       (/背.{0,12}单词/.test(normalized)?'背单词':normalized.match(/(?:阅读|早起|刷题|跑步|锻炼)(?=打卡|[，。；]|$)/)?.[0]??null)
   }
@@ -268,7 +276,9 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
     fields.mood??=clauses.find(part=>/^(?:很|太|有点|觉得|感到)(?:震撼|感动|好看|无聊|失望|紧张|压抑|治愈|喜欢|难过)/.test(part))??null
   }
   if(module==='wanxiang_sport') {
-    fields.project??=normalized.match(/跑步|跑了|俯卧撑|站桩|健身|骑行|骑车|打球|游泳|跳绳|慢跑|负重|拉伸|锻炼/)?.[0].replace('跑了','跑步')??null
+    if(!fields.project||/^[\d.]+\s*(?:公里|千米|米|分钟|分|次)$/.test(fields.project)) {
+      fields.project=normalized.match(/跑步|跑了|俯卧撑|站桩|健身|骑行|骑车|打球|游泳|跳绳|慢跑|负重|拉伸|锻炼/)?.[0].replace('跑了','跑步')??null
+    }
     fields.body_feeling??=clauses.find(part=>/(?:膝盖|小腿|肌肉|肩背|身体|感觉).*(?:酸|累|疼|痛|舒适|轻松)/.test(part))??null
   }
   if(module==='wanxiang_travel') {

@@ -45,7 +45,7 @@ const mobile = {
     try { return (await device.hashModel({modelId:model.id})).sha256 }
     finally { await subscription.remove() }
   },
-  capacity: () => Capacitor.isPluginAvailable('LlamaCpp') && Capacitor.isPluginAvailable('ModelDevice')
+  capacity: () => Capacitor.isPluginAvailable(Capacitor.getPlatform()==='android' ? 'ArchiveEngine' : 'LlamaCpp') && Capacitor.isPluginAvailable('ModelDevice')
     ? device.capacity() : {supported:false},
   info: path => Filesystem.stat({path}).catch(cause => {
     if (/not exist|not found|FNF|OS-PLUG-FILE-0008/i.test(cause.message ?? '')) return null

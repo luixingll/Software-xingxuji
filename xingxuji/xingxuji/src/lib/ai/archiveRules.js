@@ -19,6 +19,10 @@ export const archiveClauses = source => source.split(/[，,。；;！!？?\n]+/)
 
 export function classifyArchive(source) {
   const parts=archiveClauses(source)
+  const first=parts[0]??''
+  if (/^(?:今天|昨晚|刚刚)?\s*(?:读完|读了|正在读|阅读|读书笔记)/.test(first)&&/《[^》]+》/.test(first)) {
+    return 'wanxiang_reading'
+  }
   const genericReminder = /^(?:请|记得|别忘了?|记着|到时候|届时|提醒|通知|叫|我|一下|一声)+$/
   return signals.find(signal=>parts.some(part=>matches(signal,part) &&
     !(signal[0]==='task'&&genericReminder.test(part)&&excludedTaskEvents.test(source))))?.[0]??'wanxiang_essay'

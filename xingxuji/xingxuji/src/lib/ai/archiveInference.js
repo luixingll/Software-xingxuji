@@ -2,21 +2,19 @@ import { registerPlugin } from '@capacitor/core'
 import { appStore } from '../../stores/appStore.js'
 import { invoke } from '@tauri-apps/api/core'
 import { localDate } from '../dates.js'
-import { archiveMaxTokens, archiveSourceLimit, archiveSystemPrompt, archiveUserPrompt } from './archivePrompt.js'
+import { archiveChatPrompt, archiveMaxTokens, archiveSourceLimit, cleanArchiveCompletion } from './archivePrompt.js'
 import { getModelPath, getReadyModelId } from './useModelManager.js'
 import { localArchiveBuild } from './archiveBuild.js'
 
 const llama = registerPlugin('LlamaCpp')
+const archiveEngine = registerPlugin('ArchiveEngine')
 const contextId = 64171
 let model
 let localRun
 let idle
 let releasing
 
-function modelPrompt(source) {
-  const user = archiveUserPrompt(source,localDate()).replaceAll('<|','\\u003c|')
-  return `<|im_start|>system\n${archiveSystemPrompt}<|im_end|>\n<|im_start|>user\n${user}<|im_end|>\n<|im_start|>assistant\n`
-}
+const modelPrompt = (source, qwen35) => archiveChatPrompt(source,localDate(),qwen35)
 
 export async function releaseArchiveModel() {
   clearTimeout(idle)
@@ -48,7 +46,7 @@ async function parseOnMobile(source, signal) {
     signal?.throwIfAborted()
     runningCompletion = true
     const result = await llama.completion({contextId,params:{
-      prompt:modelPrompt(source),temperature:0.1,top_p:0.9,n_predict:archiveMaxTokens,stop:['<|im_end|>','<|im_start|>'],
+      prompt:modelPrompt(source,false),enable_thinking:false,temperature:0.1,top_p:0.9,n_predict:archiveMaxTokens,stop:['<|im_end|>','<|im_start|>'],
     }})
     signal?.throwIfAborted()
     return result.text
@@ -71,9 +69,9 @@ async function parseOnDesktop(source, signal) {
   const stop=()=>void invoke('smart_entry_cancel').catch(()=>{})
   signal?.addEventListener('abort',stop,{once:true})
   try {
-    const output=await invoke('smart_entry_parse',{modelId,prompt:modelPrompt(source)})
+    const output=await invoke('smart_entry_parse',{modelId,prompt:modelPrompt(source,true),enableThinking:false})
     signal?.throwIfAborted()
-    return output
+    return cleanArchiveCompletion(output)
   } catch(cause) {
     signal?.throwIfAborted()
     throw new Error(typeof cause==='string'?cause:'本机模型解析失败。')
@@ -88,5 +86,21 @@ export async function parseArchiveInput(input, { signal } = {}) {
   if (!source || [...source].length > archiveSourceLimit) throw new Error(`请输入 1–${archiveSourceLimit} 字原始记录。`)
   signal?.throwIfAborted()
   if(!localArchiveBuild) throw new Error('当前版本不包含本机推理运行时。')
+  if(appStore.platform.mobileOS==='android') {
+    const modelId=getReadyModelId()
+    if (!modelId) throw new Error('请先下载并校验模型。')
+    if (localRun) throw new Error('上一条解析尚未结束，请稍候。')
+    localRun=true
+    const stop=()=>void archiveEngine.cancel().catch(()=>{})
+    signal?.addEventListener('abort',stop,{once:true})
+    try {
+      const result=await archiveEngine.parse({modelId,prompt:modelPrompt(source,true),enable_thinking:false})
+      signal?.throwIfAborted()
+      return cleanArchiveCompletion(result.text)
+    } finally {
+      signal?.removeEventListener('abort',stop)
+      localRun=false
+    }
+  }
   return appStore.platform.desktop ? parseOnDesktop(source,signal) : parseOnMobile(source,signal)
 }

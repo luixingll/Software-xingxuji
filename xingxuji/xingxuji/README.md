@@ -4,6 +4,10 @@
 
 [打开网页版主站](https://xingxuji.vercel.app/) · [打开网页版备用站](https://xingxuji.pages.dev/) · [查看构建与部署说明](deploy/星序集-部署说明.md)
 
+## 2.2.0 · 2026-12-11
+
+Android APK 仅包含 ARM64。语音包首次按需下载，按住说话、松开结束。Android 和 Windows 完整版的智能拾录支持 Qwen3.5-0.8B 与 Qwen3.5-2B。详见 [智能拾录](deploy/智能拾录.md)。
+
 ## 2.0.0 · 2026-12-05
 
 - **动态首页**。日期、问候与「开始专注」移至山湖图左上，背景按屏幕宽度裁切。
