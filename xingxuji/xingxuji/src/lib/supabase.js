@@ -127,7 +127,7 @@ export async function archiveCloudSession() {
   if (profile !== activeArchiveId.value || client !== localCloudClient) throw new Error('当前档案已切换。')
   if (error || !data.session) throw new Error('请重新登录云同步账号。')
   session.value = data.session
-  return { client, user: data.session.user }
+  return { client, user: data.session.user, session: data.session }
 }
 
 function archiveClient() {

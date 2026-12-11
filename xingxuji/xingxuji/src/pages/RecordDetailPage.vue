@@ -1,5 +1,5 @@
 <script setup>
-import {warmOwnedMetadata} from '../repository/mediaMetadata.js'
+import {warmBookSearch, warmOwnedMetadata} from '../repository/mediaMetadata.js'
 import FilterBar from '../components/records/FilterBar.vue'
 import FilterEmpty from '../components/records/FilterEmpty.vue'
 import {useFilterStore,filterRange} from '../stores/useFilterStore.js'
@@ -121,7 +121,10 @@ async function loadRows({ background = false } = {}) {
   }
 }
 
-watch(kind,value=>warmOwnedMetadata(value),{immediate:true})
+watch(kind,value=>{
+  if(value==='book')warmBookSearch()
+  warmOwnedMetadata(value)
+},{immediate:true})
 watch([state,archive,range], () => { page.value=1 }, {flush:'sync'})
 watch([kind, detailId, archive, state, range, page], () => loadRows(), { immediate: true })
 onMounted(() => {

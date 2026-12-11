@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="isbn_scan_title">扫 ISBN</string>
+    <string name="isbn_scan_close">关闭</string>
+    <string name="isbn_scan_torch_on">打开补光灯</string>
+    <string name="isbn_scan_torch_off">关闭补光灯</string>
+    <string name="isbn_scan_hint">将书背条码放入框内，识别后自动查书。</string>
+    <string name="isbn_scan_permission">请开启相机权限，或选择条码照片、手动输入 ISBN。</string>
+    <string name="isbn_scan_unavailable">相机暂不可用，可以选择条码照片或输入 ISBN。</string>
+</resources>

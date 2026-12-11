@@ -1,9 +1,10 @@
 <script setup>
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { Barcode, ChevronDown, Search } from 'lucide-vue-next'
 import { appStore } from '../../stores/appStore.js'
 import { isbn13, namesText } from '../../lib/mediaMetadataFields.js'
-import { lookupMetadata, searchOwnedMetadata } from '../../repository/mediaMetadata.js'
+import { lookupJisuBook, lookupMetadata, searchOwnedMetadata } from '../../repository/mediaMetadata.js'
 
 const props=defineProps({kind:String,editing:Boolean,recordId:String,busy:Boolean})
 const emit=defineEmits(['select','manual'])
@@ -12,6 +13,10 @@ const inputs=reactive({title:'',people:'',genre:''})
 const candidates=ref([]),working=ref(false),looked=ref(false),error=ref('')
 const waitingForBook=ref(false)
 const scanning=ref(false),video=ref(),imageInput=ref()
+const nativeScanning=ref(false)
+const androidScanner=Capacitor.getPlatform()==='android' && Capacitor.isPluginAvailable('IsbnScanner')
+  ? registerPlugin('IsbnScanner')
+  : null
 let revision=0, scanner, scanTimer
 const book=props.kind==='book'
 
@@ -34,20 +39,50 @@ async function search(input=query.value) {
   error.value=''
   candidates.value=[]
   try{
-    const result=local.value?await searchOwnedMetadata(props.kind,inputs,props.recordId):await lookupMetadata(props.kind,input,items=>{
+    let result
+    if(local.value) result=await searchOwnedMetadata(props.kind,inputs,props.recordId)
+    else if(book) result=await lookupJisuBook(input,()=>{
+      if(current===revision) waitingForBook.value=true
+    })
+    else result=await lookupMetadata(props.kind,input,items=>{
       if(current===revision){waitingForBook.value=true;candidates.value=items}
     })
-    if(current===revision){candidates.value=result;looked.value=true}
+    if(current!==revision)return
+    if(book&&!local.value&&result[0]&&!result[0].preview) applyCandidate(result[0])
+    else {candidates.value=result;looked.value=true}
   }catch(cause){
     if(current===revision){candidates.value=[];error.value=cause.message||'检索暂不可用。';looked.value=true}
   }finally{if(current===revision){working.value=false;waitingForBook.value=false}}
 }
-function pick(candidate) {
-  if(props.busy)return
+function applyCandidate(candidate) {
   emit('select',candidate,{local:local.value})
   candidates.value=[]
   looked.value=false
   if(props.editing) expanded.value=false
+}
+async function pick(candidate) {
+  if(props.busy||working.value)return
+  if(!book||local.value||!candidate.preview){
+    applyCandidate(candidate)
+    return
+  }
+  const current=++revision
+  working.value=true
+  waitingForBook.value=true
+  error.value=''
+  try{
+    const [details]=await lookupJisuBook(candidate.isbn)
+    if(current!==revision)return
+    if(!details){
+      error.value='未找到这个 ISBN 的详情，可以换一个版本或手动填写。'
+      return
+    }
+    applyCandidate(details)
+  }catch(cause){
+    if(current===revision) error.value=cause.message||'图书详情暂不可用。'
+  }finally{
+    if(current===revision){working.value=false;waitingForBook.value=false}
+  }
 }
 async function changeInput(asLink) {
   reset(false)
@@ -81,8 +116,21 @@ async function decodeImage(blob){
   finally{URL.revokeObjectURL(url)}
 }
 async function scan() {
-  if(working.value||props.busy||scanning.value)return
+  if(working.value||props.busy||scanning.value||nativeScanning.value)return
   reset(false)
+  if(androidScanner){
+    const current=revision
+    nativeScanning.value=true
+    try {
+      const {isbn}=await androidScanner.scan()
+      if(current===revision && isbn) await scanned(isbn)
+    } catch(cause) {
+      if(current===revision) error.value=cause.message||'相机暂不可用，可以选择条码照片或输入 ISBN。'
+    } finally {
+      nativeScanning.value=false
+    }
+    return
+  }
   if(appStore.platform.native){
     try{
       const {Camera}=await import('@capacitor/camera')
@@ -139,16 +187,16 @@ onBeforeUnmount(()=>{revision++;stopCamera()})
       <template v-else>
         <div class="metadata-query">
           <input ref="queryField" v-model="query" class="field" maxlength="160" aria-label="元数据检索内容"
-            :placeholder="link?'粘贴商品或条目链接':book?'书名、作者或 ISBN':'片名、导演或演员'" @keydown.enter="onEnter"/>
+            :placeholder="link?'粘贴商品或条目链接':book?'书名或 ISBN':'片名、导演或演员'" @keydown.enter="onEnter"/>
           <button type="button" class="btn btn-primary" :disabled="!query.trim()||working||busy" @click="search()">
             <Search :size="16" aria-hidden="true"/>检索
           </button>
         </div>
         <div v-if="book" class="metadata-scan-actions">
-          <button type="button" class="text-button" :disabled="working||busy" @click="scanning?stopCamera():scan()">
+          <button type="button" class="text-button" :disabled="working||busy||nativeScanning" @click="scanning?stopCamera():scan()">
             <Barcode :size="17" aria-hidden="true"/>{{ scanning?'关闭相机':'扫 ISBN' }}
           </button>
-          <button v-if="scanning||error" type="button" class="text-button" @click="stopCamera();imageInput.click()">选择条码照片</button>
+          <button v-if="androidScanner||scanning||error" type="button" class="text-button" :disabled="working||busy||nativeScanning" @click="stopCamera();imageInput.click()">选择条码照片</button>
           <input ref="imageInput" type="file" class="sr-only" accept="image/*" aria-label="条码照片" @change="readFile"/>
         </div>
         <video v-if="scanning" ref="video" class="metadata-video" playsinline muted aria-label="ISBN 扫描取景"></video>
@@ -158,7 +206,7 @@ onBeforeUnmount(()=>{revision++;stopCamera()})
       <p v-else-if="looked&&!candidates.length" class="muted" role="status">{{ local?'本机没有匹配的档案。':'没有匹配的元数据。' }}</p>
       <ul v-if="candidates.length" class="metadata-results" aria-label="候选条目">
         <li v-for="item in candidates" :key="item.id??item.isbn??item.ext_id">
-          <button type="button" :disabled="busy||waitingForBook" @click="pick(item)">
+          <button type="button" :disabled="busy||working" @click="pick(item)">
             <strong>{{ item.title }}</strong>
             <small>{{ [item.author||item.director||namesText(item.cast),item.published_date||item.year,item.isbn].filter(Boolean).join(' · ') }}</small>
             <span aria-hidden="true">›</span>

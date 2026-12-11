@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DailyRemindersPlugin.class);
         registerPlugin(ModelDevicePlugin.class);
         registerPlugin(OfflineVoicePlugin.class);
+        registerPlugin(IsbnScannerPlugin.class);
         super.onCreate(state);
     }
 

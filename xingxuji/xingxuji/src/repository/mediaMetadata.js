@@ -7,7 +7,11 @@ import { archiveFiles } from './local/platformFiles.ts'
 
 const pending = new Map()
 const ownedSync = new Map()
-const identifier = (kind,item) => kind==='book' && item.isbn ? 'book:isbn:'+item.isbn : item.ext_id
+const titleSearchRegion = import.meta.env.VITE_BOOK_LOOKUP_REGION?.trim()
+const titleCacheAge = 7 * 86_400_000
+const identifier = (kind,item) => kind==='book' && item.isbn
+  ? (item.source==='jisu'?'book:jisu:isbn:':'book:isbn:')+item.isbn
+  : item.ext_id
 const endpoint = kind => kind==='book'?'book-lookup':'screen-lookup'
 const queryKey = input => isbn13(input,true)||isbn13(input)||lookupKey(input)
 const coverPath = id => 'covers/'+encodeURIComponent(id)+'.webp'
@@ -16,16 +20,42 @@ const checked = ({data,error}) => {if(error)throw new Error(error.message);retur
 async function getToken() {
   if (supabase) return checked(await supabase.auth.getSession())?.session?.access_token
   if (appStore.direct) return null
-  const {client}=await archiveCloudSession()
-  return checked(await client.auth.getSession())?.session?.access_token
+  return (await archiveCloudSession()).session?.access_token
 }
+export function warmBookSearch() {
+  if(!supabaseUrl||navigator.onLine===false||document.head.querySelector('[data-book-lookup-preconnect]'))return
+  let origin
+  try { origin=new URL(supabaseUrl).origin }
+  catch { return }
+  const link=document.createElement('link')
+  link.rel='preconnect'
+  link.href=origin
+  link.crossOrigin='anonymous'
+  link.dataset.bookLookupPreconnect=''
+  document.head.append(link)
+}
+
 async function request(kind,body,signal) {
   const token=await getToken().catch(()=>null)
   if(!token||!supabaseUrl) throw new Error('登录云端账号后可联网补全；可继续使用本地检索和手动填写。')
-  const signalWithLimit=AbortSignal.timeout(body.action==='cover'?6500:3800)
-  const response=await fetch(supabaseUrl.replace(/\/$/,'')+'/functions/v1/'+endpoint(kind),{
+  const titleSearch=kind==='book'&&body.action==='title-search'
+  const signalWithLimit=AbortSignal.timeout(titleSearch?8500:body.action==='cover'?6500:3800)
+  const url=supabaseUrl.replace(/\/$/,'')+'/functions/v1/'+endpoint(kind)
+  const options={
     method:'POST',headers:{Authorization:'Bearer '+token,apikey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
     body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,signalWithLimit]):signalWithLimit,
+  }
+  const region=titleSearch?titleSearchRegion:''
+  const regionalUrl=region?url+'?forceFunctionRegion='+encodeURIComponent(region):url
+  const response=await fetch(regionalUrl,options).then(initial=>{
+    // Retry gateway failures on the automatically selected region. Provider and quota errors stay single-shot.
+    if(region&&[502,503,504].includes(initial.status)&&!initial.headers.get('content-type')?.includes('application/json')){
+      return fetch(url,options)
+    }
+    return initial
+  }).catch(error=>{
+    if(titleSearch&&error.name==='TimeoutError')throw new Error('图书源响应较慢，请稍后重试。')
+    throw error
   })
   if(!response.ok) {
     const error=await response.json().catch(()=>null)
@@ -40,8 +70,7 @@ async function cacheLookup(kind,key) {
   return db.transaction(async tx=>{
     const rows=await tx.select(`SELECT ext_id,payload FROM meta_cache WHERE ext_id LIKE ?
       AND EXISTS (SELECT 1 FROM json_each(payload,'$.queries') WHERE value=?)
-      ORDER BY (json_extract(payload,'$.item.source')='showapi') DESC,
-        json_extract(payload,'$.item.completeness') DESC,cached_at DESC,ext_id LIMIT 5`,[prefix,key])
+      ORDER BY json_extract(payload,'$.item.completeness') DESC,cached_at DESC,ext_id LIMIT 5`,[prefix,key])
     for(const row of rows) await tx.execute('UPDATE meta_cache SET cached_at=? WHERE ext_id=?',[Date.now(),row.ext_id])
     return rows.map(row=>JSON.parse(row.payload).item)
   })
@@ -58,10 +87,18 @@ async function cacheCandidates(kind,items,key) {
         ON CONFLICT(ext_id) DO UPDATE SET payload=excluded.payload,cached_at=excluded.cached_at`,
       [id,JSON.stringify({item,queries}),Date.now()])
     }
-    const overflow=await tx.select('SELECT ext_id,cover_path FROM meta_cache ORDER BY cached_at DESC,ext_id LIMIT -1 OFFSET 200')
-    for(const row of overflow) await tx.execute('DELETE FROM meta_cache WHERE ext_id=?',[row.ext_id])
-    return overflow
+    return pruneMetadataCache(tx)
   })
+  await removeExpiredCovers(expired)
+}
+
+async function pruneMetadataCache(tx) {
+  const overflow=await tx.select('SELECT ext_id,cover_path FROM meta_cache ORDER BY cached_at DESC,ext_id LIMIT -1 OFFSET 200')
+  for(const row of overflow) await tx.execute('DELETE FROM meta_cache WHERE ext_id=?',[row.ext_id])
+  return overflow
+}
+
+async function removeExpiredCovers(expired) {
   if(expired.some(row=>row.cover_path)){
     const storage=await archiveFiles()
     await Promise.allSettled(expired.filter(row=>row.cover_path).map(row=>storage.remove(row.cover_path)))
@@ -92,6 +129,51 @@ export async function lookupMetadata(kind,input,onProgress) {
     return items
   }).finally(()=>pending.delete(requestKey))
   pending.set(requestKey,task)
+  return task
+}
+
+export async function lookupJisuBook(input,onProgress) {
+  const isbn=isbn13(input,true)||isbn13(input)
+  const query=isbn||input.trim()
+  const id=isbn?'book:jisu:isbn:'+isbn:'book:jisu:title:'+lookupKey(query)
+  if(!query) return []
+  const db=await openArchiveDb().catch(()=>null)
+  if(db){
+    const [saved]=await db.select('SELECT payload,cached_at FROM meta_cache WHERE ext_id=?',[id]).catch(()=>[])
+    const maxAge=isbn?3_600_000:titleCacheAge
+    const cached=saved?JSON.parse(saved.payload):null
+    if(cached&&(navigator.onLine===false||Date.now()-(cached.fetchedAt??saved.cached_at)<maxAge)){
+      void db.execute('UPDATE meta_cache SET cached_at=? WHERE ext_id=?',[Date.now(),id]).catch(()=>{})
+      return cached.items
+    }
+  }
+  if(navigator.onLine===false) throw new Error('暂时离线，本机没有这条书目，可改用本地检索或手动填写。')
+  if(pending.has(id)) return pending.get(id)
+  const task=(async()=>{
+    let result=await request('book',isbn?{query}:{action:'title-search',query})
+    if(result.pending){
+      onProgress?.()
+      for(const delay of [250,400,600,850,1200,1600,2000]){
+        await new Promise(resolve=>setTimeout(resolve,delay))
+        result=await request('book',{action:'lookup-cache',query})
+        if(!result.pending) break
+      }
+      if(result.pending) throw new Error('图书源仍在检索，可稍后重试或手动填写。')
+    }
+    const items=(result.candidates??[]).slice(0,5)
+    if(db&&items.length){
+      const save=db.transaction(async tx=>{
+        const fetchedAt=Date.now()
+        await tx.execute(`INSERT INTO meta_cache(ext_id,payload,cached_at) VALUES(?,?,?)
+          ON CONFLICT(ext_id) DO UPDATE SET payload=excluded.payload,cached_at=excluded.cached_at`,
+        [id,JSON.stringify({items,fetchedAt}),fetchedAt])
+        return pruneMetadataCache(tx)
+      }).then(removeExpiredCovers).catch(()=>{})
+      if(isbn) await save
+    }
+    return items
+  })().finally(()=>pending.delete(id))
+  pending.set(id,task)
   return task
 }
 

@@ -2,7 +2,7 @@
 
 星序集是一款独立开发的个人手账。用它管理待办、计时专注、记录习惯，也能记下读过的书、看过的电影、走过的地方和日常感受。安装版和电脑即开版可离线记录，云同步由你选择开启。
 
-**网页版 2.1.0** · [打开主站](https://xingxuji.vercel.app/) · [打开备用站](https://xingxuji.pages.dev/)
+**网页版 2.1.1** · [打开主站](https://xingxuji.vercel.app/) · [打开备用站](https://xingxuji.pages.dev/)
 
 ## 选择版本
 
@@ -13,6 +13,12 @@
 | iOS 测试版 | 可从 2.0.0 Release 下载 arm64 IPA，安装到真机前需签名。 |
 | Windows 桌面版 | 可从 2.0.0 Release 下载 Windows x64 安装程序。 |
 | 电脑本地即开版 | 从文件页下载原始 HTML，双击用浏览器打开。更换浏览器或设备前可先导出快照。[电脑即开版 HTML](./星序集-电脑本地即开版.html) |
+
+## 2.1.1 · 2026-12-11
+
+- Android 支持实时识别 ISBN。扫到书背条码后自动发起查询。
+- 开卷拾思改用极速数据。搜书名显示候选，选中版本后按 ISBN 补全详情。
+- 书名检索优先走数据库所在节点，有效候选缓存 7 天。[下载本次更新](https://github.com/luixingll/Software-xingxuji/releases/tag/v2.1.1)
 
 ## 2.1.0 · 2026-12-10
 

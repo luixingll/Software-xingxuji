@@ -41,7 +41,8 @@ export function fillMetadata(kind,draft,candidate,protectedFields) {
     if (protectedFields.has(field)) continue
     const value=candidate[field]
     const next=Array.isArray(value)?namesText(value):scalar(value)
-    if (!next) continue
+    const clearMissingTranslator=kind==='book'&&field==='translator'&&candidate.source==='jisu'
+    if (!next&&!clearMissingTranslator) continue
     const [target,key]=fieldTarget(draft,path)
     target[key]=key==='genres'?next.slice(0,120):next
   }

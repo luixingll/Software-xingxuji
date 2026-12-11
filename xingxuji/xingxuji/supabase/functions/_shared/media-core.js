@@ -31,9 +31,7 @@ export async function jsonFetch(url, deadline, init={}) {
   if (!response.ok) throw apiError(response.status===429?429:503,response.status===429?'检索额度已用完，请手动填写。':'数据源暂时不可用。')
   return response.json()
 }
-export const openLibraryCover = isbn => 'https://covers.openlibrary.org/b/isbn/'+isbn+'-L.jpg?default=false'
-
-const imageHosts = new Set(['img.maimiaobook.com','covers.openlibrary.org','image.tmdb.org','lain.bgm.tv'])
+const imageHosts = new Set(['image.tmdb.org','lain.bgm.tv'])
 export function coverAddress(value) {
   try {
     const url=new URL(text(value,1500).split(/[，\s]/u)[0])
@@ -61,11 +59,13 @@ async function fetchImage(url) {
   return new Response(new Blob(chunks,{type}),{headers:{...headers,'Content-Type':type}})
 }
 
-export function serveMetadata({table,key,artwork,lookup,supplement}) {
+export function serveMetadata({table,key,artwork,lookup,supplement,lookupCache=null,getArtwork=null,lookupTitle=null}) {
   const db=createClient(env('SUPABASE_URL'),env('SUPABASE_SERVICE_ROLE_KEY'),{auth:{persistSession:false}})
   Deno.serve(async request=>{
     const started=Date.now()
-    if (request.method==='OPTIONS') return new Response(null,{headers})
+    if (request.method==='OPTIONS') return new Response(null,{
+      headers:lookupTitle?{...headers,'Access-Control-Max-Age':'600'}:headers,
+    })
     if (request.method!=='POST') return Response.json({error:'请求方式无效。'},{status:405,headers})
     try{
       const jwt=request.headers.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1]
@@ -77,27 +77,26 @@ export function serveMetadata({table,key,artwork,lookup,supplement}) {
       const args=JSON.parse(body)
       if (args.action==='cover') {
         const id=text(args.id,100)
-        const row=checked(await db.from(table).select(artwork).eq(key,id).neq('origin','manual').maybeSingle())
-        const url=coverAddress(row?.[artwork])
+        const url=getArtwork ? await getArtwork(db,id) : coverAddress(
+          checked(await db.from(table).select(artwork).eq(key,id).neq('origin','manual').maybeSingle())?.[artwork])
         if(!url) throw apiError(404,'暂无可下载的封面。')
-        try{return await fetchImage(url)}
-        catch(error){
-          if(key==='isbn'&&validIsbn(id)&&!url.includes('covers.openlibrary.org')) return await fetchImage(openLibraryCover(id))
-          throw error
-        }
+        return await fetchImage(url)
       }
-      if(args.action==='supplement'){
+      if(args.action==='supplement' && supplement){
         await supplement(db,args.fields)
         return Response.json({submitted:true},{headers})
       }
       const query=text(args.query,160)
       if (!query) throw apiError(400,'请输入检索内容。')
       if(args.action==='lookup-cache' && key==='isbn'){
+        if(lookupCache) return Response.json(await lookupCache(db,query),{headers})
         const alias=isbnFrom(query)||normalize(query)
         const candidates=await cached(db,table,alias)
         return Response.json({candidates},{headers})
       }
-      const result=await lookup(db,query,started+1450,args.progressive===true)
+      const titleSearch=lookupTitle&&args.action==='title-search'
+      if(lookupCache&&args.action&&!titleSearch) throw apiError(400,'操作无效。')
+      const result=titleSearch?await lookupTitle(db,query,started+5100):await lookup(db,query,started+1450,args.progressive===true)
       const {candidates,pending}=Array.isArray(result)?{candidates:result,pending:false}:result
       return Response.json({candidates:candidates.slice(0,5),...(pending?{pending:true}:{})},{headers})
     }catch(error){
