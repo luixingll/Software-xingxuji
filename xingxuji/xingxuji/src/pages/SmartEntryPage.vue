@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Mic, MicOff, Sparkles } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
@@ -31,22 +31,60 @@ const createHabitOpen = ref(false)
 const error = ref('')
 const parsedScope = computed(()=>session.scope===scope.value)
 const issues = computed(()=>(edit.value || session.result)?.warnings??[])
+const sourceField=ref(null)
+const bubble=ref(null)
+const gesture=ref('send')
+const seconds=ref(0)
+const modelPrompt=ref(false)
+let voicePointer, originX, clock
 const voice=useArchiveVoice(transcript=>{
-  session.source=[session.source.trim(),transcript].filter(Boolean).join('\n').slice(0,archiveSourceLimit)
+  if (gesture.value==='cancel' || !archiveReady.value) return
+  const text=[session.source.trim(),transcript].filter(Boolean).join('\n')
+  if (text.length>archiveSourceLimit) {
+    voice.error.value='超出字数限制，请缩短原始记录后重试。'
+    return
+  }
+  session.source=text
+  if (gesture.value==='edit') void nextTick(()=>sourceField.value?.focus())
+  else void parse()
 })
-const voiceHint=computed(()=>voice.denied.value?'麦克风权限未开启':voice.available.value?'按住录音，松开结束，最长 60 秒':'设备的离线语音识别不可用')
-let voicePointer
+const voiceHint=computed(()=>voice.denied.value?'麦克风权限未开启':voice.available.value?'按住说话，左滑取消，右滑编辑，松开发送，最长 60 秒':'设备的离线语音识别不可用')
 function holdVoice(event) {
-  if (!event.isPrimary || event.button!==0 || voicePointer!==undefined) return
-  voicePointer=event.pointerId
-  event.currentTarget.setPointerCapture(event.pointerId)
+  if (voicePointer!==undefined || voice.recording.value || event.repeat) return
+  if (!archiveReady.value) { modelPrompt.value=true; return }
+  if (event.type==='pointerdown') {
+    if (!event.isPrimary || event.button!==0) return
+    voicePointer=event.pointerId
+    originX=event.clientX
+    event.currentTarget.setPointerCapture(event.pointerId)
+  } else voicePointer='keyboard'
+  gesture.value='send'
   void voice.start()
 }
-function releaseVoice(event) {
-  if (event.pointerId!==voicePointer) return
-  voicePointer=undefined
-  void voice.stop(event.type==='pointerup')
+function moveVoice(event) {
+  if (voicePointer!==event.pointerId) return
+  const delta=event.clientX-originX
+  gesture.value=delta < -50 ? 'cancel' : delta > 50 ? 'edit' : 'send'
 }
+function releaseVoice(event) {
+  if (voicePointer===undefined || (event.pointerId??'keyboard')!==voicePointer) return
+  if(event.type==='pointerup') moveVoice(event)
+  else if(event.type!=='keyup') gesture.value='cancel'
+  voicePointer=undefined
+  void voice.stop(gesture.value!=='cancel')
+}
+function cancelVoice() {
+  voicePointer=undefined
+  gesture.value='cancel'
+  void voice.stop(false)
+}
+watch(()=>voice.partial.value,()=>{ if(bubble.value) bubble.value.scrollTop=bubble.value.scrollHeight },{flush:'post'})
+watch(voice.recording,active=>{
+  clearInterval(clock)
+  if (!active) { voicePointer=undefined; return }
+  seconds.value=0
+  clock=setInterval(()=>{ if(seconds.value<60) seconds.value++ },1000)
+})
 const inputLocked=computed(()=>!archiveReady.value || Boolean(current.value||session.result||busy.value))
 const habitDraft = computed(()=>edit.value || session.result)
 const canCreateHabit = computed(()=>habitDraft.value?.module==='habit_checkin' && habitDraft.value.hardErrors.includes('habit_name'))
@@ -59,9 +97,9 @@ watch(scope, target=>{
     finishEditing()
   }
 }, {immediate:true})
-onBeforeUnmount(()=>{ current.value?.abort() })
+onBeforeUnmount(()=>{ clearInterval(clock); current.value?.abort() })
 onMounted(()=>void manager.initialize())
-watch(archiveReady, ready=>{ if(!ready) { current.value?.abort(); void voice.stop(false) } })
+watch(archiveReady, ready=>{ modelPrompt.value=false; if(!ready) { current.value?.abort(); void voice.stop(false) } })
 watch(()=>route.name,name=>{
   if(name!=='smart-entry-edit') edit.value=null
   else if(!edit.value) void router.replace({name:'smart-entry'})
@@ -209,33 +247,49 @@ function useNewHabit(habit) {
     </PageHeader>
     <p v-if="session.finished" class="panel p-4" role="status">{{ session.finished }}</p>
     <form v-if="!edit" class="panel grid gap-3 p-5" aria-label="拾录输入" @submit.prevent="parse">
-        <p v-if="model.initialized && model.supported && model.status==='idle'" class="muted">请先下载模型，才能使用智能拾录。</p>
+        <p v-if="!modelPrompt && model.initialized && model.supported && model.status==='idle'" class="muted">请先下载模型，才能使用智能拾录。</p>
         <p v-else-if="model.status==='damaged'" class="status-error" role="status">模型文件损坏，请前往模型管理重新下载或删除。</p>
         <p v-else-if="model.initialized && !model.supported" class="muted">本机推理运行时不可用。</p>
         <label class="field">原始记录
-          <textarea v-model="session.source" :maxlength="archiveSourceLimit" rows="5" :disabled="!archiveReady"
+          <textarea ref="sourceField" v-model="session.source" :maxlength="archiveSourceLimit" rows="5" :disabled="!archiveReady"
             :readonly="Boolean(current || session.result || busy || voice.recording.value)"
             placeholder="例如：明天下午三点提醒我复习高数" />
         </label>
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="voice-controls">
           <span :title="voiceHint" :tabindex="voice.denied.value ? 0 : undefined">
-            <button class="btn btn-quiet select-none touch-none" type="button" :disabled="inputLocked || !voice.available.value || voice.denied.value"
+            <button class="btn btn-quiet select-none touch-none" type="button" :disabled="Boolean(current || session.result || busy) || (archiveReady && (!voice.available.value || voice.denied.value || voice.voiceModel.busy.value))"
               :aria-label="voiceHint" :aria-pressed="voice.recording.value"
-              @pointerdown="holdVoice" @pointerup="releaseVoice" @pointercancel="releaseVoice"
+              @pointerdown="holdVoice" @pointermove="moveVoice" @pointerup="releaseVoice" @pointercancel="releaseVoice"
               @lostpointercapture="releaseVoice" @contextmenu.prevent
-              @keydown.space.prevent="!$event.repeat && voice.start()" @keyup.space.prevent="voice.stop()"
-              @keydown.enter.prevent="!$event.repeat && voice.start()" @keyup.enter.prevent="voice.stop()"
-              @blur="voice.stop()">
+              @keydown.space.prevent="holdVoice" @keyup.space.prevent="releaseVoice"
+              @keydown.enter.prevent="holdVoice" @keyup.enter.prevent="releaseVoice"
+              @keydown.esc.prevent="cancelVoice" @blur="voicePointer==='keyboard' && cancelVoice()"
+              @click="!archiveReady && (modelPrompt=true)">
               <MicOff v-if="voice.denied.value" :size="18" aria-hidden="true" />
               <Mic v-else :size="18" aria-hidden="true" />
-              {{ voice.recording.value?'松开结束':'按住说话' }}
+              {{ voice.recording.value?'松开发送':'按住说话' }}
             </button>
           </span>
           <button class="btn btn-primary" :disabled="inputLocked || !session.source.trim() || voice.recording.value"
             type="submit">{{ current?'正在解析…':'发送解析' }}</button>
-          <button v-if="current" class="btn btn-quiet" type="button" @click="cancel">取消解析</button>
         </div>
-        <p v-if="voice.voiceModel.busy.value" class="muted text-sm" role="status">正在准备离线语音包，可在模型管理查看进度。</p>
+        <button v-if="current" class="btn btn-quiet" type="button" @click="cancel">取消解析</button>
+        <Teleport to="body">
+          <div v-if="voice.recording.value" class="voice-screen" :data-action="gesture">
+            <div class="voice-live" role="status">
+              <p ref="bubble" class="voice-bubble">{{ voice.partial.value || (voice.starting.value?'正在准备麦克风…':'正在听…') }}</p>
+              <strong>{{ gesture==='cancel'?'松开取消':gesture==='edit'?'松开编辑':'松开发送' }}</strong>
+              <small>{{ seconds }} / 60 秒</small>
+            </div>
+            <div class="voice-targets">
+              <span :class="{active:gesture==='cancel'}">← 左滑取消</span>
+              <span :class="{active:gesture==='edit'}">右滑编辑 →</span>
+            </div>
+            <div class="voice-arc" aria-hidden="true"><i v-for="i in 17" :key="i" :style="{animationDelay: -i*.17+'s'}" /></div>
+          </div>
+        </Teleport>
+        <p v-if="modelPrompt" role="alert" class="text-sm">请在<RouterLink class="underline" :to="{name:'smart-entry-model'}">模型管理</RouterLink>中选择模型后再下载。</p>
+        <p v-else-if="voice.voiceModel.busy.value" class="muted text-sm" role="status">正在准备离线语音包，可在模型管理查看进度。</p>
         <p v-else-if="voice.starting.value" class="muted text-sm" role="status">正在准备麦克风…</p>
         <p v-else-if="voice.error.value" class="muted text-sm" role="status">{{ voice.error.value }}</p>
         <p v-else-if="voice.denied.value" class="muted text-sm">请在系统应用权限中开启麦克风。</p>
@@ -296,4 +350,22 @@ function useNewHabit(habit) {
 
 <style scoped>
 .warning-list { border-color: #b36f26; }
+.voice-controls { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; container-type:inline-size; }
+.voice-controls span { grid-column:2; }
+.voice-controls > button { justify-self:end; }
+.voice-controls .btn { white-space:nowrap; padding-inline:clamp(5px,3cqi,16px); min-width:0; font-size:clamp(12px,4.5cqi,15px); min-height:44px; gap:4px; }
+.voice-controls span button { touch-action:none; -webkit-touch-callout:none; user-select:none; }
+.voice-screen { position:fixed; inset:0; z-index:10000; pointer-events:none; background:rgb(15 10 23 / 80%); color:white; overflow:hidden; text-align:center; }
+.voice-live { position:absolute; bottom:34%; width:100%; display:grid; justify-items:center; gap:10px; }
+.voice-live small { font-variant-numeric:tabular-nums; opacity:.85; }
+.voice-bubble { max-width:min(86%,32rem); max-height:38dvh; overflow:hidden; overflow-wrap:anywhere; text-align:left; padding:16px 22px; margin:0 0 8px; border-radius:24px; font-size:1.18rem; line-height:1.6; background:var(--accent-soft); color:var(--text); }
+.voice-targets { position:absolute; bottom:16%; width:100%; display:flex; justify-content:center; gap:5%; }
+.voice-targets span { width:min(44%,14rem); padding:clamp(10px,2.6vh,25px) 0; border-radius:99px; background:rgb(255 255 255 / 16%); transform:rotate(-8deg); }
+.voice-targets span + span { transform:rotate(8deg); }
+.voice-targets .active { background:var(--accent-soft); color:var(--accent); font-weight:700; }
+.voice-screen[data-action=cancel] .active { color:white; background:#b23a53; }
+.voice-arc { position:absolute; bottom:0; left:-10%; width:120%; height:12%; padding-bottom:env(safe-area-inset-bottom); border-radius:50% 50% 0 0 / 70% 70% 0 0; background:var(--accent-soft); display:flex; align-items:center; justify-content:center; gap:4px; }
+.voice-arc i { height:24px; width:3px; border-radius:99px; background:var(--accent); animation:speaking .65s ease-in-out infinite alternate; }
+@keyframes speaking { to { transform:scaleY(.25) } }
+@media (prefers-reduced-motion:reduce) { .voice-arc i { animation:none; } }
 </style>

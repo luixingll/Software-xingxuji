@@ -2,10 +2,8 @@ package com.xingxuji.app;
 
 import static org.junit.Assert.*;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
+import java.nio.file.Files;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -13,36 +11,27 @@ import org.junit.rules.TemporaryFolder;
 public class OfflineVoiceModelTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
-    @Test public void completeArchiveCreatesReadyMarker() throws IOException {
-        File staging = temporary.newFolder();
-        OfflineVoiceModel.extract(archive("am/final.mdl"), staging);
-        assertTrue(new File(staging, "am/final.mdl").isFile());
-        assertTrue(new File(staging, ".ready").isFile());
+    @Test public void onlyResumeAtRequestedOffset() throws Exception {
+        assertTrue(OfflineVoiceModel.resume(206, "bytes 2-4/5", 2, 5));
+        assertFalse(OfflineVoiceModel.resume(200, null, 2, 5));
+        assertThrows(IOException.class, () -> OfflineVoiceModel.resume(206, "bytes 1-4/5", 2, 5));
+        assertThrows(IOException.class, () -> OfflineVoiceModel.resume(404, null, 0, 5));
     }
 
-    @Test public void incompleteArchiveStaysUnready() throws IOException {
-        File staging = temporary.newFolder();
-        assertThrows(IOException.class, () -> OfflineVoiceModel.extract(archive("README"), staging));
-        assertFalse(new File(staging, ".ready").exists());
-    }
-
-    @Test public void extractionRejectsFilesOutsideStaging() throws IOException {
-        File staging = temporary.newFolder();
-        assertThrows(IOException.class, () -> OfflineVoiceModel.extract(archive("../escaped"), staging));
-        assertFalse(new File(staging.getParentFile(), "escaped").exists());
-    }
-
-    @Test public void wrongLengthFailsVerification() throws IOException {
-        assertThrows(IOException.class, () -> OfflineVoiceModel.verify(archive("am/final.mdl"), (phase, bytes) -> {}));
-    }
-
-    private File archive(String entry) throws IOException {
-        File zip = temporary.newFile();
-        try (ZipOutputStream stream = new ZipOutputStream(new FileOutputStream(zip))) {
-            stream.putNextEntry(new ZipEntry(OfflineVoiceModel.MODEL + "/" + entry));
-            stream.write(1);
-            stream.closeEntry();
-        }
-        return zip;
+    @Test public void verifyChecksLengthHashAndProgress() throws Exception {
+        File file = temporary.newFile();
+        OfflineVoiceModel.Part part = new OfflineVoiceModel.Part("test", 3,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        long[] position = {0};
+        OfflineVoiceModel.Progress update = (phase, bytes) -> {
+            assertEquals("verifying", phase);
+            position[0] = bytes;
+        };
+        assertFalse(OfflineVoiceModel.verify(file, part, 10, update));
+        Files.write(file.toPath(), "abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(OfflineVoiceModel.verify(file, part, 10, update));
+        assertEquals(13, position[0]);
+        Files.write(file.toPath(), "abd".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertFalse(OfflineVoiceModel.verify(file, part, 10, update));
     }
 }

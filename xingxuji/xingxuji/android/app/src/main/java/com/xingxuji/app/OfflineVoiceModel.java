@@ -11,15 +11,21 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 final class OfflineVoiceModel {
-    static final String MODEL = "vosk-model-small-cn-0.22";
-    static final long BYTES = 43_898_754L;
-    private static final String SHA256 = "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba";
-    private static final String DOWNLOAD = "https://alphacephei.com/vosk/models/" + MODEL + ".zip";
-    private static final long MAX_UNPACKED = 120L * 1024 * 1024;
+    private static final String MODEL = "paraformer-zh-en-int8-v1";
+    private static final String LEGACY = "vosk-model-small-cn-0.22";
+    private static final String[] SOURCES = {
+        "https://modelscope.cn/models/pengzhendong/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/master/",
+        "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/8e40c43232a1c5c66c82111efc5820d3accca11b/"
+    };
+    record Part(String name, long size, String sha256) {}
+    static final Part[] PARTS = {
+        new Part("encoder.int8.onnx", 165462184L, "81a70226a8934e6ed92aa1d4fc486b428b5398e2f2619ed4897b7294cab90e9a"),
+        new Part("decoder.int8.onnx", 71664561L, "f3cca9f77bb9d93c8fcbfb63ae617b6b1ee96818df3aa3b151c40658fe38594f"),
+        new Part("tokens.txt", 75756L, "59aba8873a2ed1e122c25fee421e25f283b63290efbde85c1f01a853d83cb6e6")
+    };
+    static final long BYTES = PARTS[0].size + PARTS[1].size + PARTS[2].size;
     private final Context context;
     private final File support;
 
@@ -37,8 +43,22 @@ final class OfflineVoiceModel {
     }
 
     boolean installed() {
-        File root = directory();
-        return new File(root, ".ready").isFile() && new File(root, "am/final.mdl").isFile();
+        if (!new File(directory(), ".ready").isFile()) return false;
+        for (Part part : PARTS) if (new File(directory(), part.name).length() != part.size) return false;
+        return true;
+    }
+
+    private File staging() { return new File(support, MODEL + ".installing"); }
+
+    long downloaded() {
+        long bytes = 0;
+        for (Part part : PARTS) bytes += Math.min(part.size, new File(staging(), part.name).length());
+        return bytes;
+    }
+
+    boolean hasFiles() {
+        return directory().exists() || staging().exists() || new File(support, LEGACY).exists()
+            || new File(context.getNoBackupFilesDir(), "speech/" + LEGACY).exists();
     }
 
     void install(Progress progress) throws Exception {
@@ -49,114 +69,101 @@ final class OfflineVoiceModel {
         if (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
             throw new IOException("首次使用离线语音需要联网下载语音包。联网后请重试。");
         }
-        ensureDirectory(support);
-        if (support.getUsableSpace() < BYTES + MAX_UNPACKED) {
+        ensureDirectory(staging());
+        if (support.getUsableSpace() < BYTES - downloaded() + 1024 * 1024) {
             throw new IOException("存储空间不足，请清理空间后重试。");
         }
-        File archive = new File(support, MODEL + ".zip.part");
-        File staging = new File(support, MODEL + ".installing");
-        try {
-            remove(staging);
-            download(archive, progress);
-            verify(archive, progress);
-            progress.update("extracting", 0);
-            extract(archive, staging);
-            remove(directory());
-            if (!staging.renameTo(directory())) throw new IOException("无法保存语音包。");
-        } finally {
-            cleanup(archive);
-            cleanup(staging);
+        long base = 0;
+        for (Part part : PARTS) {
+            File file = new File(staging(), part.name);
+            if (file.length() > part.size) remove(file);
+            for (int i = 0; i < SOURCES.length; i++) {
+                try {
+                    if (file.length() < part.size) download(SOURCES[i], part, file, base, progress);
+                    if (!verify(file, part, base, progress)) {
+                        remove(file);
+                        throw new IOException("语音包校验不通过，请重新下载。");
+                    }
+                    break;
+                } catch (IOException failure) {
+                    if (i == SOURCES.length - 1) throw failure;
+                }
+            }
+            base += part.size;
         }
-        cleanup(new File(context.getNoBackupFilesDir(), "speech/" + MODEL));
+        new File(staging(), ".ready").createNewFile();
+        remove(directory());
+        if (!staging().renameTo(directory())) throw new IOException("无法保存语音包。");
+        cleanupLegacy();
     }
 
-    private static void download(File archive, Progress progress) throws IOException {
-        progress.update("downloading", 0);
-        HttpURLConnection connection = (HttpURLConnection) new URL(DOWNLOAD).openConnection();
-        connection.setConnectTimeout(15_000);
-        connection.setReadTimeout(20_000);
-        try {
-            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                throw new IOException("语音包下载失败，请检查网络后重试。");
-            }
-            try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(archive)) {
-                copy(input, BYTES, "downloading", progress, out, null);
-            }
-        } finally {
-            connection.disconnect();
-        }
+    static boolean resume(int code, String range, long offset, long size) throws IOException {
+        if (code == HttpURLConnection.HTTP_OK) return false;
+        if (code == HttpURLConnection.HTTP_PARTIAL && offset > 0 &&
+            ("bytes " + offset + "-" + (size - 1) + "/" + size).equals(range)) return true;
+        throw new IOException("语音包下载中断，请联网后重试。");
     }
 
-    static void verify(File archive, Progress progress) throws Exception {
+    private static void download(String source, Part part, File file, long base, Progress progress) throws IOException {
+        long offset = file.length();
+        progress.update("downloading", base + offset);
+        HttpURLConnection connection = (HttpURLConnection) new URL(source + part.name).openConnection();
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(20000);
+        connection.setRequestProperty("Accept-Encoding", "identity");
+        if (offset > 0) connection.setRequestProperty("Range", "bytes=" + offset + "-");
+        try {
+            boolean append = resume(connection.getResponseCode(), connection.getHeaderField("Content-Range"), offset, part.size);
+            if (!append) offset = 0;
+            try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(file, append)) {
+                byte[] buffer = new byte[65536];
+                long reported = offset;
+                for (int n; (n = input.read(buffer)) != -1;) {
+                    offset += n;
+                    if (offset > part.size) throw new IOException("语音包大小异常。");
+                    out.write(buffer, 0, n);
+                    if (offset - reported >= 262144 || offset == part.size) {
+                        progress.update("downloading", base + offset);
+                        reported = offset;
+                    }
+                }
+                if (offset != part.size) throw new IOException("下载中断，联网后可继续下载。");
+            }
+        } finally { connection.disconnect(); }
+    }
+
+    static boolean verify(File file, Part part, long base, Progress progress) throws Exception {
+        if (file.length() != part.size) return false;
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        progress.update("verifying", 0);
-        try (InputStream input = new FileInputStream(archive)) {
-            copy(input, BYTES, "verifying", progress, null, digest);
+        progress.update("verifying", base);
+        try (InputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[65536];
+            long count = 0;
+            for (int n; (n = input.read(buffer)) != -1;) {
+                digest.update(buffer, 0, n);
+                count += n;
+                if (count % 1048576 == 0 || count == part.size) progress.update("verifying", base + count);
+            }
         }
         StringBuilder hex = new StringBuilder();
         for (byte value : digest.digest()) {
             hex.append(Character.forDigit((value & 0xff) >>> 4, 16));
             hex.append(Character.forDigit(value & 15, 16));
         }
-        if (!SHA256.contentEquals(hex)) {
-            throw new IOException("语音包完整性校验失败，请重新下载。");
-        }
+        return hex.toString().equals(part.sha256);
     }
 
-    private static void copy(InputStream input, long expected, String phase, Progress progress,
-                             FileOutputStream output, MessageDigest digest) throws IOException {
-        byte[] buffer = new byte[65536];
-        long bytes = 0, reported = 0;
-        for (int count; (count = input.read(buffer)) != -1;) {
-            bytes += count;
-            if (bytes > expected) throw new IOException("语音包大小不符，请重新下载。");
-            if (output != null) output.write(buffer, 0, count);
-            if (digest != null) digest.update(buffer, 0, count);
-            if (bytes - reported >= 1024 * 1024) {
-                progress.update(phase, bytes);
-                reported = bytes;
-            }
-        }
-        if (bytes != expected) throw new IOException("语音包下载不完整，请重新下载。");
-        progress.update(phase, bytes);
-    }
-
-    static void extract(File archive, File staging) throws IOException {
-        ensureDirectory(staging);
-        String prefix = staging.getCanonicalPath() + File.separator;
-        long total = 0;
-        try (ZipInputStream zip = new ZipInputStream(new FileInputStream(archive))) {
-            byte[] buffer = new byte[65536];
-            for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
-                String name = entry.getName();
-                if (name.equals(MODEL + "/") && entry.isDirectory()) continue;
-                if (!name.startsWith(MODEL + "/")) throw new IOException("语音包目录无效。");
-                File target = new File(staging, name.substring(MODEL.length() + 1));
-                if (!target.getCanonicalPath().startsWith(prefix)) throw new IOException("语音包目录无效。");
-                if (entry.isDirectory()) {
-                    ensureDirectory(target);
-                    continue;
-                }
-                ensureDirectory(target.getParentFile());
-                try (FileOutputStream out = new FileOutputStream(target)) {
-                    for (int count; (count = zip.read(buffer)) != -1;) {
-                        total += count;
-                        if (total > MAX_UNPACKED) throw new IOException("语音包解压大小异常。");
-                        out.write(buffer, 0, count);
-                    }
-                }
-            }
-        }
-        if (!new File(staging, "am/final.mdl").isFile() || !new File(staging, ".ready").createNewFile()) {
-            throw new IOException("未能解压完整语音包。");
-        }
+    private void cleanupLegacy() {
+        cleanup(new File(support, LEGACY));
+        cleanup(new File(support, LEGACY + ".zip.part"));
+        cleanup(new File(support, LEGACY + ".installing"));
+        cleanup(new File(context.getNoBackupFilesDir(), "speech/" + LEGACY));
     }
 
     void delete() throws IOException {
         remove(directory());
-        remove(new File(support, MODEL + ".zip.part"));
-        remove(new File(support, MODEL + ".installing"));
-        remove(new File(context.getNoBackupFilesDir(), "speech/" + MODEL));
+        remove(staging());
+        cleanupLegacy();
     }
 
     private static void ensureDirectory(File directory) throws IOException {

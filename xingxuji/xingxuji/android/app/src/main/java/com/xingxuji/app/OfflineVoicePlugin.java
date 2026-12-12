@@ -14,9 +14,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import java.io.File;
 import java.io.IOException;
-import org.json.JSONObject;
-import org.vosk.Model;
-import org.vosk.Recognizer;
+import java.util.concurrent.LinkedBlockingQueue;
+import com.k2fsa.sherpa.onnx.OnlineModelConfig;
+import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig;
+import com.k2fsa.sherpa.onnx.OnlineRecognizer;
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
+import com.k2fsa.sherpa.onnx.OnlineStream;
 
 @CapacitorPlugin(name = "OfflineVoice", permissions = {
     @Permission(alias = "microphone", strings = {Manifest.permission.RECORD_AUDIO})
@@ -31,6 +34,8 @@ public class OfflineVoicePlugin extends Plugin {
 
     private static final class Recording {
         volatile boolean stopped;
+        volatile boolean cancelled;
+        volatile boolean failed;
         AudioRecord recorder;
 
         synchronized void stop() {
@@ -51,7 +56,8 @@ public class OfflineVoicePlugin extends Plugin {
     private JSObject modelState() {
         JSObject result = new JSObject();
         result.put("phase", phase);
-        result.put("bytes", bytes);
+        result.put("bytes", installing ? bytes : voiceModel.downloaded());
+        result.put("hasFiles", !installing && voiceModel.hasFiles());
         result.put("total", OfflineVoiceModel.BYTES);
         return result;
     }
@@ -134,13 +140,16 @@ public class OfflineVoicePlugin extends Plugin {
 
     @PluginMethod
     public synchronized void stop(PluginCall call) {
-        if (active != null) active.stop();
+        if (active != null) {
+            active.cancelled = Boolean.TRUE.equals(call.getBoolean("cancel"));
+            active.stop();
+        }
         call.resolve();
     }
 
     @Override
     protected synchronized void handleOnPause() {
-        if (active != null) active.stop();
+        if (active != null) { active.cancelled = true; active.stop(); }
         super.handleOnPause();
     }
 
@@ -150,7 +159,7 @@ public class OfflineVoicePlugin extends Plugin {
         try {
             transcript = recognizeRecording(recording);
         } catch (Exception | LinkageError failure) {
-            if (!recording.stopped) error = "无法启动本机语音转写，请检查麦克风后重试。";
+            if (!recording.cancelled) error = "无法启动本机语音转写，请检查麦克风后重试。";
         } finally {
             synchronized (recording) {
                 if (recording.recorder != null) {
@@ -165,7 +174,7 @@ public class OfflineVoicePlugin extends Plugin {
             call.reject(error);
         } else {
             JSObject value = new JSObject();
-            value.put("text", transcript);
+            value.put("text", recording.cancelled ? "" : transcript);
             call.resolve(value);
         }
     }
@@ -174,40 +183,89 @@ public class OfflineVoicePlugin extends Plugin {
     private String recognizeRecording(Recording recording) throws Exception {
         File root = voiceModel.directory();
         if (recording.stopped) return "";
-        StringBuilder transcript = new StringBuilder();
-        try (Model model = new Model(root.getPath()); Recognizer decoder = new Recognizer(model, SAMPLE_RATE)) {
-            int minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            if (minimum <= 0) throw new IOException("Audio buffer unavailable");
-            AudioRecord recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minimum, 8192));
-            synchronized (recording) {
-                recording.recorder = recorder;
-                if (recording.stopped) return "";
-                if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Microphone unavailable");
-                recorder.startRecording();
-            }
-            notifyListeners("voiceStarted", new JSObject());
-            short[] samples = new short[2048];
-            long deadline = SystemClock.elapsedRealtime() + 60000;
-            while (!recording.stopped && SystemClock.elapsedRealtime() < deadline) {
-                int count = recorder.read(samples, 0, samples.length);
-                if (count < 0) {
-                    if (recording.stopped) break;
-                    throw new IOException("Microphone read failed");
-                }
-                if (count > 0 && decoder.acceptWaveForm(samples, count)) appendText(transcript, decoder.getResult());
-            }
-            appendText(transcript, decoder.getFinalResult());
+        int minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        if (minimum <= 0) throw new IOException("Audio buffer unavailable");
+        AudioRecord recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minimum, 8192));
+        synchronized (recording) {
+            recording.recorder = recorder;
+            if (recording.stopped) return "";
+            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Microphone unavailable");
+            recorder.startRecording();
         }
-        return transcript.toString();
+        notifyListeners("voiceStarted", new JSObject());
+        long deadline = SystemClock.elapsedRealtime() + 60000;
+        // Capture while the recognizer loads, including short utterances released during startup.
+        LinkedBlockingQueue<float[]> audio = new LinkedBlockingQueue<>();
+        Thread reader = new Thread(() -> {
+            short[] samples = new short[1600];
+            int remaining = SAMPLE_RATE * 60;
+            try {
+                while (!recording.stopped && remaining > 0 && SystemClock.elapsedRealtime() < deadline) {
+                    int count = recorder.read(samples, 0, Math.min(remaining, samples.length));
+                    if (count < 0) {
+                        if (!recording.stopped) recording.failed = true;
+                        break;
+                    }
+                    if (count == 0) continue;
+                    float[] input = new float[count];
+                    for (int i = 0; i < count; i++) input[i] = samples[i] / 32768f;
+                    audio.add(input);
+                    remaining -= count;
+                }
+            } catch (RuntimeException failure) {
+                recording.failed = true;
+            } finally {
+                recording.stop();
+                audio.add(new float[0]);
+            }
+        }, "xingxuji-mic");
+        reader.start();
+        try { return decode(root, recording, audio); }
+        finally {
+            recording.stop();
+            reader.join();
+        }
     }
 
-    private static void appendText(StringBuilder transcript, String json) throws Exception {
-        String text = new JSONObject(json).optString("text").replaceAll("\\s+", "");
-        if (text.isEmpty()) return;
-        if (transcript.length() > 0) transcript.append("，");
-        transcript.append(text);
+    private String decode(File root, Recording recording, LinkedBlockingQueue<float[]> audio) throws Exception {
+        OnlineParaformerModelConfig paraformer = new OnlineParaformerModelConfig();
+        paraformer.setEncoder(new File(root, "encoder.int8.onnx").getPath());
+        paraformer.setDecoder(new File(root, "decoder.int8.onnx").getPath());
+        OnlineModelConfig model = new OnlineModelConfig();
+        model.setParaformer(paraformer);
+        model.setTokens(new File(root, "tokens.txt").getPath());
+        model.setNumThreads(2);
+        OnlineRecognizerConfig config = new OnlineRecognizerConfig();
+        config.setModelConfig(model);
+        config.setEnableEndpoint(false);
+        OnlineRecognizer recognizer = new OnlineRecognizer(null, config);
+        try {
+            OnlineStream stream = recognizer.createStream("");
+            try {
+                String last = "";
+                while (!recording.cancelled) {
+                    float[] input = audio.take();
+                    if (input.length == 0) break;
+                    stream.acceptWaveform(input, SAMPLE_RATE);
+                    if (!recognizer.isReady(stream)) continue;
+                    while (recognizer.isReady(stream)) recognizer.decode(stream);
+                    String text = recognizer.getResult(stream).getText().trim();
+                    if (!text.equals(last) && !recording.cancelled) {
+                        JSObject partial = new JSObject();
+                        partial.put("text", text);
+                        notifyListeners("voicePartial", partial);
+                        last = text;
+                    }
+                }
+                if (recording.failed) throw new IOException("Microphone unavailable");
+                if (recording.cancelled) return "";
+                stream.acceptWaveform(new float[SAMPLE_RATE / 2], SAMPLE_RATE);
+                stream.inputFinished();
+                while (recognizer.isReady(stream)) recognizer.decode(stream);
+                return recognizer.getResult(stream).getText().trim();
+            } finally { stream.release(); }
+        } finally { recognizer.release(); }
     }
-
 }

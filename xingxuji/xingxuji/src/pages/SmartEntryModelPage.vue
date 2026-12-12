@@ -20,7 +20,7 @@ const voiceBusy=voice.busy
 const voiceDelete=ref(false)
 const voiceStatus=computed(()=>({
   missing:'尚未下载', downloading:'正在下载语音包', verifying:'正在校验 SHA-256',
-  extracting:'正在解压', ready:'已下载并校验，可离线使用',
+  ready:'已下载并校验，可离线使用',
 }[voiceState.phase]))
 const blocked=computed(()=>!state.initialized||!state.supported||state.busy||working.value)
 const canDownload=computed(()=>!blocked.value && !['ready','paused'].includes(state.status))
@@ -84,19 +84,16 @@ async function changeModel(event) {
       <p v-if="error || state.error" class="status-error" role="alert">{{ error || state.error }}</p>
     </section>
     <section v-if="voice.available" class="panel grid gap-3 p-5" aria-label="离线语音包">
-      <h2>中文离线语音包</h2>
-      <p class="muted text-sm">约 42 MB，首次下载需要联网。</p>
+      <h2>中英离线语音包 · Paraformer</h2>
+      <p class="muted text-sm">约 237 MB，优先从魔搭下载。中断后可续传，下载完成后离线识别。</p>
       <p role="status">{{ voiceStatus }}</p>
       <div v-if="voiceBusy" class="grid gap-1">
-        <progress v-if="voiceState.phase==='extracting'" class="w-full" aria-label="语音包解压中" />
-        <template v-else>
           <progress class="w-full" :aria-label="voiceStatus" :max="voiceState.total || 1" :value="voiceState.bytes" />
           <span class="muted text-sm">{{ Math.floor(100 * voiceState.bytes / (voiceState.total || 1)) }}%</span>
-        </template>
       </div>
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn btn-primary" :disabled="voiceBusy || voiceState.phase==='ready'" @click="voice.download">下载语音包</button>
-        <button type="button" class="btn btn-quiet" :disabled="voiceBusy || voiceState.phase!=='ready'" @click="voiceDelete=true">删除语音包</button>
+        <button type="button" class="btn btn-primary" :disabled="voiceBusy || voiceState.phase==='ready'" @click="voice.download">{{ !voiceBusy && voiceState.bytes ? '继续下载' : '下载语音包' }}</button>
+        <button type="button" class="btn btn-quiet" :disabled="voiceBusy || (!voiceState.hasFiles && voiceState.phase!=='ready')" @click="voiceDelete=true">删除语音包</button>
       </div>
       <p v-if="voiceState.error" class="status-error" role="alert">{{ voiceState.error }}</p>
     </section>

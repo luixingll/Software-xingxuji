@@ -7,7 +7,7 @@ let pending
 
 export function useVoiceModel() {
   const available = Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('OfflineVoice')
-  const busy = computed(() => ['downloading','verifying','extracting'].includes(state.phase))
+  const busy = computed(() => ['downloading','verifying'].includes(state.phase))
   let subscription, disposed
   const update = progress => Object.assign(state, progress)
   onMounted(async () => {

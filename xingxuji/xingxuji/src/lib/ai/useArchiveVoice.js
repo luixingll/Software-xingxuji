@@ -11,6 +11,7 @@ export function useArchiveVoice(onTranscript) {
   const available=ref(false)
   const denied=ref(false)
   const recording=ref(false)
+  const partial=ref('')
   const starting=ref(false)
   const error=ref('')
   const voiceModel=useVoiceModel()
@@ -59,6 +60,10 @@ export function useArchiveVoice(onTranscript) {
       })
       run.handlers.push(listener)
       if(session!==run||run.stopping) return
+      run.handlers.push(await androidVoice.addListener('voicePartial',({text})=>{
+        if (session===run) partial.value=text
+      }))
+      if(session!==run||run.stopping) return
       run.androidStarted=true
       const {text}=await androidVoice.start()
       if(session===run) run.text=text
@@ -91,7 +96,7 @@ export function useArchiveVoice(onTranscript) {
     }
     const handlers=await Promise.all([
       plugin.addListener('partialResults',({matches})=>{
-        if(session===run&&matches?.[0]) run.text=matches[0]
+        if(session===run&&matches?.[0]) partial.value=run.text=matches[0]
       }),
       plugin.addListener('listeningState',event=>{
         if(session===run&&(event.state==='stopped'||event.status==='stopped')) finish(run)
@@ -112,7 +117,8 @@ export function useArchiveVoice(onTranscript) {
     browser.lang=language
     browser.interimResults=true
     browser.onresult=event=>{
-      run.text=Array.from(event.results,item=>item[0].transcript).join('')
+      if(session!==run) return
+      partial.value=run.text=Array.from(event.results,item=>item[0].transcript).join('')
     }
     browser.onerror=event=>{
       if(session!==run) return
@@ -145,6 +151,7 @@ export function useArchiveVoice(onTranscript) {
       }
       return
     }
+    partial.value=''
     const run={text:'',handlers:[]}
     session=run
     recording.value=true
@@ -169,7 +176,7 @@ export function useArchiveVoice(onTranscript) {
     clearTimeout(run.timer)
     if(!keep) finish(run,false)
     try {
-      if(android && Capacitor.isPluginAvailable('OfflineVoice')) await androidVoice.stop()
+      if(android && Capacitor.isPluginAvailable('OfflineVoice')) await androidVoice.stop({cancel:!keep})
       else if(plugin) await plugin.stop()
       else if(windows) await invoke('smart_entry_voice_stop')
       else if(keep) run.browser?.stop()
@@ -199,5 +206,5 @@ export function useArchiveVoice(onTranscript) {
     if(resumeListener) void resumeListener.remove().catch(()=>{})
     void stop(false)
   })
-  return {available,denied,recording,starting,error,voiceModel,start,stop}
+  return {partial,available,denied,recording,starting,error,voiceModel,start,stop}
 }
