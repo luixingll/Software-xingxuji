@@ -45,6 +45,12 @@ async function confirmDelete() {
   confirmOpen.value=false
   if (canDelete.value) await perform(manager.deleteModel)
 }
+
+async function changeModel(event) {
+  const id = event.target.value
+  event.target.value = state.selectedId
+  if (id !== state.selectedId) await perform(() => manager.selectModel(id))
+}
 </script>
 
 <template>
@@ -54,7 +60,7 @@ async function confirmDelete() {
       <label v-if="state.models.length" class="field">
         选择模型
         <select :value="state.selectedId" :disabled="blocked"
-          @change="manager.selectModel($event.target.value); error=''">
+          @change="changeModel">
           <option v-for="model in state.models" :key="model.id" :value="model.id">{{ model.display_name }}</option>
         </select>
       </label>

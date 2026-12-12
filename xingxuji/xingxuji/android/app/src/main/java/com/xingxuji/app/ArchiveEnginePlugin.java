@@ -10,7 +10,6 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -19,31 +18,20 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "ArchiveEngine")
 public class ArchiveEnginePlugin extends Plugin {
     private final Handler scheduler = new Handler(Looper.getMainLooper());
+    private final Runnable idleRelease = this::releaseWhenIdle;
+    private static final long IDLE_TIMEOUT_MS = 120_000;
+    private ArchiveEngineWorker worker;
     private Run active;
 
     private static final class Run {
-        private Process process;
         private String interruption;
-
-        synchronized void stop(String reason) {
-            if (interruption == null) interruption = reason;
-            if (process != null) process.destroy();
-        }
-
-        synchronized Process start(ProcessBuilder command) throws IOException {
-            if (interruption != null) throw new IOException(interruption);
-            process = command.start();
-            return process;
-        }
-
-        synchronized String interruption() { return interruption; }
     }
 
     @PluginMethod
     public synchronized void parse(PluginCall call) {
         String modelId = call.getString("modelId", "");
         String prompt = call.getString("prompt", "");
-        if (!modelId.matches("qwen35-(08b|2b)-q4km") || prompt.isEmpty() || prompt.length() > 20_000
+        if (!ModelDevicePlugin.supportsModel(modelId) || prompt.isEmpty() || prompt.length() > 20_000
             || !Boolean.FALSE.equals(call.getBoolean("enable_thinking"))) {
             call.reject("本机解析参数无效。");
             return;
@@ -53,27 +41,73 @@ public class ArchiveEnginePlugin extends Plugin {
             return;
         }
         Run run = new Run();
+        scheduler.removeCallbacks(idleRelease);
         active = run;
         new Thread(() -> complete(call, modelId, prompt, run), "xingxuji-archive-engine").start();
     }
 
     @PluginMethod
     public synchronized void cancel(PluginCall call) {
-        if (active != null) active.stop("解析已取消。");
+        if (active != null) interrupt(active, "解析已取消。");
+        call.resolve();
+    }
+
+    @PluginMethod
+    public synchronized void release(PluginCall call) {
+        if (active != null) {
+            call.reject("请先停止解析，再更换模型。");
+            return;
+        }
+        closeWorker();
         call.resolve();
     }
 
     @Override
+    protected synchronized void handleOnStop() {
+        stopEngine();
+        super.handleOnStop();
+    }
+
+    @Override
     protected synchronized void handleOnDestroy() {
-        if (active != null) active.stop("解析已取消。");
+        stopEngine();
         super.handleOnDestroy();
     }
 
+    private void stopEngine() {
+        if (active != null) interrupt(active, "解析已取消。");
+        else closeWorker();
+    }
+
+    private synchronized void releaseWhenIdle() {
+        if (active == null) closeWorker();
+    }
+
+    private void closeWorker() {
+        scheduler.removeCallbacks(idleRelease);
+        if (worker != null) {
+            worker.close();
+            worker = null;
+        }
+    }
+
+    private synchronized void interrupt(Run run, String reason) {
+        if (active != run || run.interruption != null) return;
+        run.interruption = reason;
+        closeWorker();
+    }
+
+    private synchronized ArchiveEngineWorker workerFor(Run run, String modelId, File model) throws IOException {
+        if (run.interruption != null) throw new IOException(run.interruption);
+        if (worker != null && (!worker.modelId.equals(modelId) || !worker.isRunning())) closeWorker();
+        if (worker == null) worker = new ArchiveEngineWorker(getContext(), modelId, model);
+        return worker;
+    }
+
     private void complete(PluginCall call, String modelId, String prompt, Run run) {
-        File input = null;
         String output = null;
         String error = null;
-        Runnable timeout = () -> run.stop("本机解析超时，请尝试缩短输入。");
+        Runnable timeout = () -> interrupt(run, "本机解析超时，请尝试缩短输入。");
         scheduler.postDelayed(timeout, 180_000);
         try {
             JSONObject metadata = ModelDevicePlugin.modelEntry(getContext(), modelId);
@@ -83,31 +117,19 @@ public class ArchiveEnginePlugin extends Plugin {
                 || !expected.equals(readText(new FileInputStream(model + ".verified"), 256))) {
                 throw new IOException("模型校验标记无效");
             }
-            File binaries = new File(getContext().getApplicationInfo().nativeLibraryDir);
-            input = File.createTempFile("archive-prompt", ".txt", getContext().getCacheDir());
-            try (FileOutputStream file = new FileOutputStream(input)) {
-                file.write(prompt.getBytes(StandardCharsets.UTF_8));
-            }
-            ProcessBuilder command = new ProcessBuilder(new File(binaries, "libarchive-engine.so").getPath(),
-                "--offline", "--no-conversation", "--no-display-prompt", "--simple-io",
-                "--model", model.getPath(), "--file", input.getPath(), "--threads", "4", "--ctx-size", "4096",
-                "--n-predict", "512", "--temp", "0.1", "--top-p", "0.9", "--n-gpu-layers", "0",
-                "--reasoning", "off", "--json-schema", "{\"type\":\"object\"}");
-            command.environment().put("LD_LIBRARY_PATH", binaries.getPath());
-            command.directory(binaries).redirectError(new File("/dev/null"));
-            Process process = run.start(command);
-            process.getOutputStream().close();
-            output = readText(process.getInputStream(), 64 * 1024).trim();
-            if (process.waitFor() != 0 || output.isEmpty()) throw new IOException("本机推理引擎退出");
+            output = workerFor(run, modelId, model).complete(prompt);
         } catch (Exception failure) {
             error = "本机模型解析失败，请检查模型校验状态和可用内存。";
         } finally {
             scheduler.removeCallbacks(timeout);
-            if (input != null) input.delete();
-            synchronized (this) { active = null; }
+            synchronized (this) {
+                if (run.interruption != null) error = run.interruption;
+                if (error == null) scheduler.postDelayed(idleRelease, IDLE_TIMEOUT_MS);
+                else closeWorker();
+                active = null;
+            }
         }
-        if (run.interruption() != null) call.reject(run.interruption());
-        else if (error != null) { run.stop(error); call.reject(error); }
+        if (error != null) call.reject(error);
         else call.resolve(new JSObject().put("text", output));
     }
 

@@ -2,7 +2,7 @@ import { saveDiaryDay, saveEntry, saveSocialRecord, saveTask, listEntries } from
 import { listContacts } from '../../repository/contactDirectory.ts'
 import { dateFields } from '../../utils/chinadate.js'
 import { localDate, minutesToSeconds } from '../dates.js'
-import { cleanExpenses } from '../wanxiang.js'
+import { cleanExpenses, travelExpenseTypes } from '../wanxiang.js'
 import { matchArchiveContact, matchArchiveHabit } from './archiveValidation.js'
 
 const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -80,7 +80,10 @@ export async function insertReviewedArchive(draft, _source, { now = new Date(), 
       const local = details.filter(item=>item.currency==='CNY')
       const foreign = details.filter(item=>item.currency!=='CNY')
       const packing = (fields.prep_items ?? []).map(name=>({name,checked:false}))
-      const expenses = cleanExpenses(local.map(item=>({amount:item.amount,category:expenseTypes[fields.category]??'other',note:item.item})))
+      const expenses = cleanExpenses(local.map(item=>{
+        const category=Object.keys(travelExpenseTypes).find(key=>travelExpenseTypes[key]===item.item)
+        return {amount:item.amount,category:category??expenseTypes[fields.category]??'other',note:item.item}
+      }))
       const itinerary = notes(fields.date_range,fields.hotel,fields.budget!=null?`预算 ${fields.budget}`:'',
         ...foreign.map(item=>`${item.item} ${item.amount} ${item.currency}`),fields.note)
       const begin = recordDay

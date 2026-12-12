@@ -7,7 +7,8 @@ import ArchiveReviewFields from '../components/archive/ArchiveReviewFields.vue'
 import HabitEditor from '../components/habits/HabitEditor.vue'
 import { activeArchiveId, user } from '../repository/index.ts'
 import { localDate } from '../lib/dates.js'
-import { archiveSchemas, matchArchiveHabit, validateArchiveResult } from '../lib/ai/archiveValidation.js'
+import { archiveSchemas, localArchiveResult, matchArchiveHabit, validateArchiveResult } from '../lib/ai/archiveValidation.js'
+import { classifyArchive } from '../lib/ai/archiveRules.js'
 import { archiveReferences, insertReviewedArchive } from '../lib/ai/archiveWrites.js'
 import { archiveSourceLimit } from '../lib/ai/archivePrompt.js'
 import { parseArchiveInput } from '../lib/ai/archiveInference.js'
@@ -101,12 +102,14 @@ async function parse() {
   session.finished=''
   error.value=''
   try {
-    const output=await parseArchiveInput(source,{signal:request.signal})
+    const module=classifyArchive(source.normalize('NFKC'))
+    let refs=module==='habit_checkin' ? await archiveReferences() : {}
     if(request.signal.aborted || scope.value!==owner) return
-    const proposed=validateArchiveResult(output,source,{now})
-    let refs={}
-    if (proposed.module==='habit_checkin'||proposed.module==='wanxiang_social') {
-      refs=await archiveReferences(proposed.fields.people??[],{includeHabits:proposed.module==='habit_checkin'})
+    const output=localArchiveResult(source,now,refs.habits) ?? await parseArchiveInput(source,{signal:request.signal})
+    if(request.signal.aborted || scope.value!==owner) return
+    if (module==='wanxiang_social') {
+      const proposed=validateArchiveResult(output,source,{now})
+      refs=await archiveReferences(proposed.fields.people??[],{includeHabits:false})
     }
     if(request.signal.aborted || scope.value!==owner) return
     session.parsedSource=source

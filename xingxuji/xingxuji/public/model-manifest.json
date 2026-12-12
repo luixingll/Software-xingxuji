@@ -13,6 +13,15 @@
       ]
     },
     {
+      "id": "qwen3-17b-q4km",
+      "display_name": "Qwen3-1.7B · Q4_K_M",
+      "file_size_bytes": 1107409472,
+      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+      "download_url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf?download=true",
+      "android_download_url": "https://modelscope.cn/models/unsloth/Qwen3-1.7B-GGUF/resolve/master/Qwen3-1.7B-Q4_K_M.gguf",
+      "platforms": ["android"]
+    },
+    {
       "id": "qwen35-2b-q4km",
       "display_name": "Qwen3.5-2B · Q4_K_M",
       "file_size_bytes": 1280835840,

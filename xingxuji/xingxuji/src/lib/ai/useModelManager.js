@@ -61,7 +61,7 @@ async function getManifest() {
   const {models}=await response.json()
   if (!Array.isArray(models) || !models.length ||
       new Set(models.map(model=>model?.id)).size!==models.length || models.some(model=>
-        !model || !/^qwen(?:25|35)-[a-z0-9-]+$/.test(model.id) || !model.display_name ||
+        !model || !/^qwen(?:25|3|35)-[a-z0-9-]+$/.test(model.id) || !model.display_name ||
         !/^[0-9a-f]{64}$/.test(model.sha256) || !Number.isSafeInteger(model.file_size_bytes) ||
         model.file_size_bytes<=0 || !/^https:\/\/huggingface\.co\/(Qwen|unsloth)\//.test(model.download_url))) {
     throw new Error('模型清单无效。')

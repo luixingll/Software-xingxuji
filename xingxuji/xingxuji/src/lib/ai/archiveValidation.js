@@ -151,6 +151,70 @@ function numericCandidates(source,key) {
     .map(match=>numberText(match[1])*factor).filter(Number.isFinite))
 }
 
+function modelNumber(candidate,key) {
+  if(typeof candidate==='number') return candidate
+  if(typeof candidate!=='string') return NaN
+  const text=candidate.trim()
+  if(/^\d+(\.\d+)?$/.test(text)) return Number(text)
+  const units={
+    rating:/^(?:分|星)$/, budget:/^(?:元|块|人民币|CNY)$/i, expense:/^(?:元|块|人民币|CNY)$/i,
+    distance_km:/^(?:公里|千米|米|km|m)$/i, duration_min:/^(?:小时|分钟|秒|分)$/, repetitions:/^(?:次|个|下|组)$/,
+  }
+  const match=text.match(/^([\d零〇一二两三四五六七八九十百千万]+(?:[点.][\d零〇一二两三四五六七八九]+)?)\s*(\S+)$/)
+  if(!match || !units[key]?.test(match[2])) return NaN
+  const prefix=key==='rating'?'评分':key==='budget'?'预算':''
+  return numericCandidates(prefix+text,key)[0]??NaN
+}
+
+const travelExpenseUnits={人民币:'CNY',元:'CNY',块:'CNY',美元:'USD',欧元:'EUR',日元:'JPY'}
+const directTravelExpense=new RegExp(
+  '^(住宿|交通|门票|餐饮|购物)\\s*(?:花了|花费|支出|付了|[:：])?\\s*('+cnNumber+')\\s*(人民币|美元|欧元|日元|元|块)$','u',
+)
+
+// Only skip inference when the entire input fits a known, unambiguous form.
+const simpleDay='(?:今天|昨天|前天|明天|后天|大后天|(?:上|这|本|下)?(?:周|星期)[一二三四五六日天])'
+const simpleClock='(?:凌晨|上午|下午|午后|晚上|早上|早晨|傍晚|中午)?\\s*(?:\\d{1,2}:\\d{2}|[零一二两三四五六七八九十0-9]{1,3}点(?:半|[零一二三四五六七八九十0-9]{1,3}分)?)'
+const taskPrefix=new RegExp('^('+simpleDay+')?\\s*('+simpleClock+')?\\s*(?:请)?(?:提醒我|记得|别忘了?|待办:?)\\s*(.+)$')
+const checkinPrefix=new RegExp('^(今天|昨天|前天)?\\s*('+simpleClock+')?\\s*打卡\\s*(.+)$')
+const clockOnly=new RegExp('^'+simpleClock+'$')
+
+export function localArchiveResult(source, now, habits=[]) {
+  const text=source.trim().normalize('NFKC')
+  const module=classifyArchive(text)
+  if(module==='wanxiang_essay' && /^随笔:\s*\S/.test(text) && !text.includes('#')) {
+    return {module,fields:{content:source.trim()}}
+  }
+  if(text.length>160 || /农历|阴历|每天|每周|取消|改成|改到|不要|并且|然后|顺便|还要/.test(text)) return null
+  const [first,...rest]=archiveClauses(text)
+  if(!first) return null
+  const today=localDate(now)
+  const dates=evidenceDates(text,today)
+  const clocks=timeStrings(text)
+  if(dates.length>1 || clocks.length>1) return null
+  if(module==='task') {
+    const match=first.match(taskPrefix)
+    if(!match || Boolean(match[1])!==Boolean(dates.length) || Boolean(match[2])!==Boolean(clocks.length)) return null
+    const title=match[3].trim()
+    if(!title || /提醒|记得|别忘|待办/.test(title) || rest.some(part=>!/^(预算|备注|要确认|注意)/.test(part))) return null
+    return {module,fields:{title,note:rest.join('\n')||null}}
+  }
+  if(module==='habit_checkin') {
+    const match=first.match(checkinPrefix)
+    if(!match || rest.some(part=>!clockOnly.test(part) && !/^(?:共|完成|背完|做了|用了)?\d+(?:个|组|次|页|分钟|公里)$/.test(part))) return null
+    if((match[2] || rest.some(part=>clockOnly.test(part))) && !clocks.length) return null
+    const habit=matchArchiveHabit(match[3],habits)
+    if(!habit || compact(habit.title)!==compact(match[3])) return null
+    return {module,fields:{habit_name:habit.title,note:rest.filter(part=>!clockOnly.test(part)).join('\n')||null}}
+  }
+  if(module==='wanxiang_sport') {
+    const sport=first.match(/^(?:今天|昨天|前天)?(跑步|跑了|慢跑|骑行|游泳)(?:了)?\s*\d+(?:\.\d+)?\s*(?:公里|千米|米|km)$/i)
+    if(sport && rest.length<=1 && rest.every(part=>/^(?:用时|耗时)?\s*\d+\s*分钟$/.test(part))) {
+      return {module,fields:{project:sport[1]==='跑了'?'跑步':sport[1]}}
+    }
+  }
+  return null
+}
+
 export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],contacts=[]}={}) {
   const source=String(sourceText??'').trim()
   const normalized=source.normalize('NFKC')
@@ -227,7 +291,8 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
           const currency={元:'CNY',人民币:'CNY',块:'CNY',RMB:'CNY',美元:'USD',欧元:'EUR',日元:'JPY'}[units]||units||'CNY'
           const foreignCurrency={USD:/美元|USD/,EUR:/欧元|EUR/,JPY:/日元|JPY/}
           const linked=item&&normalized.split(/[。；;！!？，,／\n]/).some(part=>compact(part).includes(compact(item)) &&
-            (currency==='CNY'||Object.hasOwn(foreignCurrency,currency)&&foreignCurrency[currency].test(part)) &&
+            (currency==='CNY' ? !Object.values(foreignCurrency).some(unit=>unit.test(part)) :
+              Object.hasOwn(foreignCurrency,currency)&&foreignCurrency[currency].test(part)) &&
             (numericCandidates(part,'expense').includes(amount) ||
               [...part.matchAll(/([\d.]+)\s*(?:元|块|人民币|美元|欧元|日元)/g)].some(match=>Number(match[1])===amount)))
           if(!linked) {
@@ -238,7 +303,7 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
         })
       }
     } else if(['rating','duration_min','distance_km','budget','expense','repetitions'].includes(key)) {
-      const amount=typeof candidate==='number'||typeof candidate==='string'&&/^\d+(\.\d+)?$/.test(candidate)?Number(candidate):NaN
+      const amount=modelNumber(candidate,key)
       const values=[...new Set(numericCandidates(normalized,key))].filter(value=>key!=='rating'||value>=1&&value<=5)
       if(Number.isFinite(amount)&&amount>=0&&values.some(found=>Math.abs(found-amount)<.0001)) fields[key]=amount
       else if(candidate!=null) warn(key,'数值或单位无法在原文核实，请人工确认。')
@@ -268,6 +333,8 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
   const quoted=normalized.match(/《([^》]+)》/)?.[1]
   if(module==='wanxiang_reading') {
     if(quoted) fields.book_title=quoted
+    const author=normalized.match(/(?:读完|读了|正在读|阅读)([\p{Script=Han}·]{2,12})的《/u)?.[1]
+    if(author && !/推荐|送给|借给|买|介绍|送我|朋友|同学|老师|收藏|借来|书店|图书馆/.test(author)) fields.author??=author
     const explicitExcerpt=source.match(/(?:摘录|原文)\s*[:：]\s*(.+?)(?=[，,]\s*(?:评分|打\s*[\d一二三四五]|作者|感想)|[。；;\n]|$)/)?.[1]
     if(explicitExcerpt) fields.excerpt=explicitExcerpt.trim()
   }
@@ -282,11 +349,23 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
     fields.body_feeling??=clauses.find(part=>/(?:膝盖|小腿|肌肉|肩背|身体|感觉).*(?:酸|累|疼|痛|舒适|轻松)/.test(part))??null
   }
   if(module==='wanxiang_travel') {
+    for(const clause of clauses) {
+      const match=clause.match(directTravelExpense)
+      if(!match) continue
+      const item=match[1]
+      const amount=numberText(match[2])
+      const currency=travelExpenseUnits[match[3]]
+      if(!Number.isFinite(amount) || fields.expenses?.some(row=>
+        row.amount===amount&&row.currency===currency&&row.item.includes(item))) continue
+      fields.expenses??=[]
+      fields.expenses.push({item,amount,currency})
+    }
     const departure=clauses.find(part=>/出发|出游|旅行|到达|去/.test(part)&&!/返程|返回/.test(part))
     if(!fields.record_date&&departure) fields.record_date=evidenceDates(departure,today)[0]??null
     const place=departure?.match(/(?:去|到|抵达)([\p{Script=Han}]{2,12}?)(?:旅游|旅行|出差|度假|玩|找|$)/u)?.[1]
     if(place && (!fields.destination || fields.destination.startsWith(place))) fields.destination=place
-    fields.hotel??=clauses.find(part=>/^(?:住宿|入住|住在|住)\s*[^多久得了过]/.test(part))?.replace(/^(?:住宿|入住|住在|住)\s*[:：]?\s*/,'')??null
+    fields.hotel??=clauses.find(part=>!directTravelExpense.test(part) &&
+      /^(?:住宿|入住|住在|住)\s*[^多久得了过]/.test(part))?.replace(/^(?:住宿|入住|住在|住)\s*[:：]?\s*/,'')??null
     if(!fields.prep_items?.length) {
       const packing=clauses.map(part=>part.match(/^(?:带上?|携带|行李清单)[:：]?\s*(?!来|着)(.+)$/)?.[1]).find(Boolean)
       if(packing) fields.prep_items=packing.split(/[、]|以及|还有|和/).map(item=>item.trim()).filter(Boolean)
@@ -298,17 +377,23 @@ export function validateArchiveResult(raw,sourceText,{now=new Date(),habits=[],c
     }
   }
   if(module==='wanxiang_social') {
-    const company=normalized.match(/(?:和|跟|与)(?:(好朋友|朋友|家人|同学|同事)\s*)?([\p{Script=Han}·、]{1,18}?)(?=一起|吃|见|聊|约|聚餐|碰面)/u)
+    const company=normalized.match(/(?:和|跟|与)(?:(好朋友|朋友|家人|同学|同事)\s*)?([\p{Script=Han}·、]{1,18}?)(?=一起|在|吃|见|聊|约|聚餐|碰面)/u)
     if(company) {
       fields.relation??=company[1]??null
-      if(!fields.people?.length || fields.people.length===1&&fields.people[0]===company[0].slice(1)) fields.people=company[2].split('、')
+      const names=company[2].split('、').filter(Boolean)
+      if(!fields.people?.length || fields.people.length===1&&fields.people[0]===company[0].slice(1) ||
+        names.length>1&&fields.people.every(name=>names.includes(name))) fields.people=names
     }
     fields.meal_type??=normalized.match(/吃(?:了)?([^，,。；;\n]{1,20}?)(?=花了|花费|付了)/)?.[1]??null
   }
   if(Object.hasOwn(fields,'note')) {
     const supplemental=secondaryArchiveNotes(normalized,module)
-    fields.note=[...new Set([fields.note,...supplemental,
-      ...normalized.split(/[，,。；;\n]/).filter(part=>daypart.test(part)&&!timeStrings(part).length||/周末|假期/.test(part))].filter(Boolean))].join('\n')||null
+    const vagueTime=clauses.filter(part=>daypart.test(part)&&!timeStrings(part).length||/周末|假期/.test(part))
+    const extra=[...supplemental,...vagueTime].filter(part=>{
+      if(fields.note?.includes(part)) return false
+      return !fields.check_time || !clockOnly.test(part) || !timeStrings(part).includes(fields.check_time)
+    })
+    fields.note=[...new Set([fields.note,...extra].filter(Boolean))].join('\n')||null
   }
 
   if(!keys.includes('remind_time')&&(incoming.remind_time!=null||reminderIntent.test(normalized))) warn('remind_time','该模块不支持提醒时间。')

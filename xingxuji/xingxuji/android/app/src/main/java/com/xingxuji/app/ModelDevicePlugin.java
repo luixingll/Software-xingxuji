@@ -109,10 +109,14 @@ public class ModelDevicePlugin extends Plugin {
         call.resolve(data);
     }
 
+    static boolean supportsModel(String id) {
+        return "qwen35-08b-q4km".equals(id) || "qwen3-17b-q4km".equals(id) || "qwen35-2b-q4km".equals(id);
+    }
+
     @PluginMethod
     public synchronized void downloadModel(PluginCall call) {
         String modelId = call.getString("modelId", "");
-        if (active != null || !modelId.matches("qwen35-(08b|2b)-q4km")) {
+        if (active != null || !supportsModel(modelId)) {
             call.reject("无法启动模型下载，请稍后再试。");
             return;
         }

@@ -39,7 +39,7 @@ jobs:
       - if: matrix.platform == 'android'
         uses: android-actions/setup-android@v3
       - if: matrix.platform == 'android'
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
       - run: npx cap sync ${{ matrix.platform }}
       - if: matrix.platform == 'android'
         run: bash gradlew assembleDebug

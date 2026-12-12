@@ -19,6 +19,7 @@ const modelPrompt = (source, qwen35) => archiveChatPrompt(source,localDate(),qwe
 export async function releaseArchiveModel() {
   clearTimeout(idle)
   if (localRun) throw new Error('请先停止解析，再更换模型。')
+  if (appStore.platform.mobileOS === 'android') return archiveEngine.release()
   if (releasing) return releasing
   if (!model) return
   releasing=llama.releaseContext({contextId}).then(()=>{model=null}).finally(()=>{releasing=null})

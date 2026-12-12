@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { copyFile, mkdtemp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdtemp, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,10 +12,28 @@ const version = 'b9723'
 const expected = '651d41159ad2362801f24787b7b0075ba3cce619b17f32859d0f246d938c62af'
 const cache = fileURLToPath(new URL('../android/app/build/archive-engine/', import.meta.url))
 const archive = join(cache, 'llama-android.tar.gz')
-const nativeDir = join(cache, 'jni/arm64-v8a')
+const nativeDir = join(cache, 'jni-resident/arm64-v8a')
 const vendor = 'https://github.com/ggml-org/llama.cpp/releases/download'
-const library = /^(libggml(?:-base|-cpu-.+)?|libllama(?:-common|-completion-impl)?)\.so$/
-const required = ['libllama.so','libllama-common.so','libllama-completion-impl.so','libggml.so','libggml-base.so']
+const required = ['libllama.so','libllama-common.so','libllama-server-impl.so','libmtmd.so','libggml.so','libggml-base.so']
+
+async function findStrip() {
+  if (process.env.XINGXUJI_ANDROID_STRIP) return process.env.XINGXUJI_ANDROID_STRIP
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
+  const roots = [process.env.ANDROID_NDK_HOME, process.env.ANDROID_NDK_ROOT]
+  if (sdk) {
+    const versions = await readdir(join(sdk, 'ndk')).catch(() => [])
+    roots.push(...versions.sort().reverse().map(name => join(sdk, 'ndk', name)))
+  }
+  const host = {win32:'windows-x86_64',darwin:'darwin-x86_64',linux:'linux-x86_64'}[process.platform]
+  const executable = process.platform === 'win32' ? 'llvm-strip.exe' : 'llvm-strip'
+  if (host) {
+    for (const root of roots.filter(Boolean)) {
+      const file = join(root, 'toolchains', 'llvm', 'prebuilt', host, 'bin', executable)
+      if (await access(file).then(() => true, () => false)) return file
+    }
+  }
+  return executable
+}
 
 await mkdir(cache, { recursive:true })
 async function hash(path) {
@@ -49,13 +67,19 @@ try {
   execFileSync('tar',['-xzf',archive,'-C',staging])
   const unpacked = join(staging,'llama-' + version)
   const names = await readdir(unpacked)
-  if (!required.every(file=>names.includes(file)) || !names.some(file=>/^libggml-cpu-/.test(file))) {
+  const cpu = names.filter(name => /^libggml-cpu-.+\.so$/.test(name))
+  if (!required.every(file=>names.includes(file)) || !cpu.length) {
     throw new Error('Incomplete Android llama.cpp runtime.')
   }
+  const strip = await findStrip()
+  const binaries = ['llama-server', ...required, ...cpu]
+  for (const name of binaries) {
+    try { execFileSync(strip, ['--strip-unneeded', join(unpacked,name)]) }
+    catch (error) { throw new Error('Android engine stripping failed. Install Android NDK llvm-strip or set XINGXUJI_ANDROID_STRIP.', {cause:error}) }
+  }
   await mkdir(nativeDir,{recursive:true})
-  await copyFile(join(unpacked,'llama-completion'),join(nativeDir,'libarchive-engine.so'))
-  for (const name of names.filter(name=>library.test(name))) {
+  await copyFile(join(unpacked,'llama-server'),join(nativeDir,'libarchive-engine.so'))
+  for (const name of [...required, ...cpu]) {
     await copyFile(join(unpacked,name),join(nativeDir,name))
   }
-  await writeFile(join(cache,'revision'),version+'\n')
 } finally { await rm(staging,{recursive:true,force:true}) }
