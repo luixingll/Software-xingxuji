@@ -4,7 +4,7 @@ import PhotoGrid from '../records/PhotoGrid.vue'
 import { useRecordPhotos } from '../records/useRecordPhotos.js'
 import { diaryMoods, diaryWeathers, diaryWeekday } from '../../lib/diary.js'
 import { diaryWeatherIcons } from './diaryIcons.js'
-import DiaryHighlight from './DiaryHighlight.vue'
+import JournalPreview from './JournalPreview.vue'
 import RecordActions from '../records/RecordActions.vue'
 import JournalText from '../JournalText.vue'
 
@@ -29,7 +29,7 @@ function act(key) {
         <component :is="diaryWeatherIcons[entry.weather]" :size="16" :stroke-width="1.65" aria-hidden="true" /> {{ diaryWeathers[entry.weather] }}
       </span>
     </div>
-      <RecordActions :name="entry.title || entry.entry_date" :busy="busy"
+      <RecordActions :star-key="'diary:'+entry.id" :name="entry.title || entry.entry_date" :busy="busy"
         :archived="entry.is_archived" :detail="detail" :copy-content="entry.content" @select="act" />
     </header>
     <template v-if="detail">
@@ -38,7 +38,7 @@ function act(key) {
     </template>
     <button v-else class="diary-card-open" type="button" :disabled="busy" :aria-label="`查看 ${entry.entry_date} 日记`"
       @click="emit('view', entry.entry_date)">
-      <span class="diary-card-excerpt"><DiaryHighlight :text="entry.excerpt || entry.title || entry.entry_date" :term="term" /></span>
+      <JournalPreview class="diary-card-excerpt" :text="entry.excerpt || entry.title || entry.entry_date" :term="term" />
     </button>
     <PhotoGrid v-if="images.length" class="diary-card-interactive" :images="images" :preview="!detail"
       :cols-mobile="detail?2:3" :cols-desktop="detail?2:3" :max="Infinity" @image-error="refreshExpiredPhoto" />

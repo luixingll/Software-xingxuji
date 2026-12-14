@@ -501,6 +501,13 @@ export const localRepository: RecordRepository = {
   },
 }
 
+export async function removeArchivedFocus(id: string) {
+  const profile = active.value
+  const found = await lookup(id)
+  if (found?.table !== 'study_record' || !found.row.is_archived) throw new Error('请先归档该专注记录。')
+  await changeDeletion(found, profile, true)
+}
+
 async function changeDeletion({ table, row }: Change, profile: string, remove: boolean) {
   await runLocalWrite(async () => {
     assertArchive(profile)
@@ -509,6 +516,10 @@ async function changeDeletion({ table, row }: Change, profile: string, remove: b
     const next = stamp(row.updated_at)
     const child = table === 'habit' ? 'habit_checkins' : table === 'wishlist' ? 'wishlist_logs' : null
     await db.transaction(async tx => {
+      if (remove && table === 'study_record') {
+        const [current] = await tx.select('SELECT 1 FROM study_record WHERE profile_id=? AND uuid=? AND is_archived=1 AND deleted_at IS NULL AND updated_at=?', [profile, row.uuid, row.updated_at])
+        if (!current) throw new Error('专注记录已变更，请刷新后重试。')
+      }
       const condition = remove ? 'deleted_at IS NULL' : 'deleted_at=? AND data<>?'
       const expected = remove ? [] : [row.deleted_at, purgedRecordData]
       await tx.execute(`UPDATE ${table} SET deleted_at=?,updated_at=?,sync_state=? WHERE uuid=? AND profile_id=? AND ${condition}`,

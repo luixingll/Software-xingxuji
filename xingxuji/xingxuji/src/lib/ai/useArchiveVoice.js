@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Capacitor } from '@capacitor/core'
 import { App } from '@capacitor/app'
@@ -7,24 +7,38 @@ import { androidVoice, useVoiceModel } from './useVoiceModel.js'
 
 const language='zh-CN'
 
-export function useArchiveVoice(onTranscript) {
+export function useArchiveVoice(onTranscript, archiveReady) {
   const available=ref(false)
   const denied=ref(false)
   const recording=ref(false)
   const partial=ref('')
   const starting=ref(false)
+  const finishing=ref(false)
+  let microphoneGranted=false
   const error=ref('')
   const voiceModel=useVoiceModel()
   let plugin, Recognition, resumeListener, windows=false, session, disposed=false
   const android=appStore.platform.mobileOS==='android'
   const nativeOptions={language,preferLegacyRecognizer:appStore.platform.mobileOS==='ios',useOnDeviceRecognition:true}
 
+  function prepareEngine() {
+    if (!android || !voiceModel.available || disposed || document.hidden || session ||
+        !archiveReady.value || denied.value || voiceModel.state.phase!=='ready') return
+    // Loading weights never starts recording or prompts for microphone access.
+    void androidVoice.prepare().catch(()=>{})
+  }
+  watch([archiveReady,()=>voiceModel.state.phase],prepareEngine,{flush:'post'})
+
   async function prepare() {
     try {
       if(android && Capacitor.isPluginAvailable('OfflineVoice')) {
         available.value=true
         const permissions=await androidVoice.checkPermissions().catch(()=>null)
-        if(!disposed && permissions) denied.value=permissions.microphone==='denied'
+        if(!disposed && permissions) {
+          microphoneGranted=permissions.microphone==='granted'
+          denied.value=permissions.microphone==='denied'
+          prepareEngine()
+        }
       } else if(appStore.platform.native) {
         const { SpeechRecognition }=await import('@capgo/capacitor-speech-recognition')
         const permissions=await SpeechRecognition.checkPermissions()
@@ -46,29 +60,34 @@ export function useArchiveVoice(onTranscript) {
   }
 
   async function startAndroid(run) {
-    const permission=await androidVoice.requestPermissions()
-    if (session!==run||run.stopping) return
-    if (permission.microphone!=='granted') {
-      denied.value=permission.microphone==='denied'
-      error.value='麦克风权限未开启'
-      finish(run,false)
-      return
-    }
     try {
-      const listener=await androidVoice.addListener('voiceStarted',()=>{
-        if(session===run) starting.value=false
-      })
-      run.handlers.push(listener)
-      if(session!==run||run.stopping) return
-      run.handlers.push(await androidVoice.addListener('voicePartial',({text})=>{
-        if (session===run) partial.value=text
+      if (!microphoneGranted) {
+        const permission=await androidVoice.requestPermissions()
+        microphoneGranted=permission.microphone==='granted'
+        if (session!==run||run.stopping) return
+        if (!microphoneGranted) {
+          denied.value=permission.microphone==='denied'
+          error.value='麦克风权限未开启'
+          return
+        }
+      }
+      await Promise.all([
+        ['voiceStarted',()=>{if(session===run) starting.value=false}],
+        ['voicePartial',({text})=>{if(session===run && text) partial.value=text}],
+      ].map(async ([name,handler])=>{
+        const subscription=await androidVoice.addListener(name,handler)
+        if (session===run) run.handlers.push(subscription)
+        else await subscription.remove()
       }))
       if(session!==run||run.stopping) return
       run.androidStarted=true
       const {text}=await androidVoice.start()
       if(session===run) run.text=text
     } catch(cause) {
-      if(session===run) error.value=cause.message||'本机语音转写失败，请重试。'
+      if(session===run) {
+        microphoneGranted=false
+        error.value=cause.message||'本机语音转写失败，请重试。'
+      }
     } finally { finish(run) }
   }
 
@@ -79,6 +98,7 @@ export function useArchiveVoice(onTranscript) {
     run.handlers=[]
     if(session!==run) return
     session=null
+    finishing.value=false
     starting.value=false
     recording.value=false
     if(keep&&!disposed&&run.text.trim()) onTranscript(run.text.trim())
@@ -173,6 +193,7 @@ export function useArchiveVoice(onTranscript) {
     const run=session
     if(!run) return
     run.stopping=true
+    finishing.value=keep
     clearTimeout(run.timer)
     if(!keep) finish(run,false)
     try {
@@ -202,9 +223,10 @@ export function useArchiveVoice(onTranscript) {
   })
   onBeforeUnmount(()=>{
     disposed=true
+    if(android && voiceModel.available) void androidVoice.unload().catch(()=>{})
     document.removeEventListener('visibilitychange',refreshPermissions)
     if(resumeListener) void resumeListener.remove().catch(()=>{})
     void stop(false)
   })
-  return {partial,available,denied,recording,starting,error,voiceModel,start,stop}
+  return {partial,finishing,available,denied,recording,starting,error,voiceModel,start,stop}
 }

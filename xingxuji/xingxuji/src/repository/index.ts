@@ -1,3 +1,4 @@
+import { notifyChanged } from '../lib/recordChanges.js'
 import { localDate } from '../lib/dates.js'
 import { appStore } from '../stores/appStore.js'
 import { cloudRepository } from './cloud/index'
@@ -55,6 +56,14 @@ export function statSummary(range: { from?: string, to?: string, view?: 'dashboa
 
 export const dashboardSummary = (page = 1) => statSummary({ view:'dashboard', page })
 export const focusStatistics = () => statSummary({ view:'study' })
+export async function deleteArchivedFocus(id: string) {
+  if (appStore.localArchive) return (await import('./local/index')).removeArchivedFocus(id)
+  if (!supabase) throw new Error('请重新登录后重试。')
+  const { data, error } = await supabase.from('entries').delete().eq('user_id', currentUser.value.id)
+    .eq('kind', 'focus').eq('is_archived', true).eq('id', id).select('id').maybeSingle()
+  if (error || !data) throw new Error('删除失败，请刷新专注记录后重试。')
+  notifyChanged('focus')
+}
 export const listFocusGroups = read('study','groups',entries.listFocusGroups)
 export const listEntries = read('records','entries',entries.listEntries)
 export const bookStatistics = read('records','books',entries.bookStatistics)

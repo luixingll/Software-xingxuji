@@ -1,7 +1,7 @@
 <script setup>
 import {computed,nextTick,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {useCategoryStore} from '../../stores/useCategoryStore.js'
-import {categoryKey,categoryName} from '../../lib/categories.js'
+import {categoryKey,categoryPinLimit,appendCategoryPin} from '../../lib/categories.js'
 const props=defineProps({module:String,modelValue:String,cloud:Boolean})
 const emit=defineEmits(['pick','close','notice'])
 const catalog=useCategoryStore()
@@ -30,16 +30,18 @@ async function submit(){
         Array.from(dialog.value.querySelectorAll('[data-cat]')).find(el=>el.dataset.cat===id)?.scrollIntoView({block:'nearest'})
         clearTimeout(timer);timer=setTimeout(()=>highlight.value='',1200);return
       }
-      if(!props.cloud){error.value='没有匹配，可点新建';return}
+      error.value=props.cloud?'没有匹配的分类':'没有匹配，可点新建';return
     }
+    if(props.cloud)return
     const result=await catalog.create(props.module,term.value)
     if(result.duplicate)emit('notice','已有这个分类')
     emit('pick',result.row.id);emit('close')
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function setPin(row,pin){
-  const ids=pinned.value.map(p=>p.id).filter(id=>id!==row.id)
-  catalog.setVisible(props.module,pin?[row.id,...ids]:ids)
+  const ids=pinned.value.map(p=>p.id)
+  if(pin && ids.length>=categoryPinLimit)return
+  catalog.setVisible(props.module,pin?appendCategoryPin(ids,row.id):ids.filter(id=>id!==row.id))
 }
 async function move(source,target){
   if(!source||source===target)return
@@ -47,8 +49,6 @@ async function move(source,target){
   ids.splice(Math.max(0,ids.indexOf(target)),0,source)
   try{
     await catalog.reorder(props.module,ids)
-    const visible=new Set(pinned.value.map(row=>row.id))
-    catalog.setVisible(props.module,ids.filter(id=>visible.has(id)))
   }catch(e){error.value=e.message}
 }
 async function confirmRemoval(row) {
@@ -91,11 +91,11 @@ async function remove(){
         <template v-if="cloud">
           <section v-for="(group,i) in groups" v-show="group.length || manage" :key="i" class="cat-group" :data-group="i"
             @dragover.prevent @drop.prevent="dragged&&setPin(dragged,i===0);dragged=null">
-            <h3>{{ i?'其他分类':'常显分类' }}</h3>
+            <h3>{{ i?'其他分类':'常显分类' }}<small v-if="manage&&!i"> · {{ pinned.length }}/{{ categoryPinLimit }}</small></h3>
             <div class="cat-cloud">
               <button v-for="row in group" :key="row.id" :data-cat="row.id" class="cloud-choice" type="button"
                 :class="{hit:highlight===row.id,managed:manage}" :aria-pressed="manage?i===0:row.id===modelValue"
-                :aria-label="manage?(i?'设为常显 ':'取消常显 ')+row.name:row.name" :draggable="manage"
+                :aria-label="manage?(i?'设为常显 ':'取消常显 ')+row.name:row.name" :disabled="manage && i===1 && pinned.length>=categoryPinLimit" :draggable="manage && (!i || pinned.length<categoryPinLimit)"
                 @dragstart="dragged=row" @pointerdown="pointerDown($event,row)"
                 @click="Date.now()-lastDrag>450&&(manage?setPin(row,Boolean(i)):pick(row))">{{ row.name }}</button>
             </div>
@@ -125,7 +125,7 @@ async function remove(){
           </template>
           <div v-else class="cat-input">
             <input ref="input" :value="term" :aria-invalid="Boolean(error)"
-              :placeholder="cloud?'搜索或新建':mode==='search'?'定位分类':mode==='rename'?'分类名称':'新分类名称'"
+              :placeholder="cloud?'搜索分类':mode==='search'?'定位分类':mode==='rename'?'分类名称':'新分类名称'"
               @input="term=mode==='new'||mode==='rename'?Array.from($event.target.value).slice(0,12).join(''):$event.target.value"
               @keydown.enter.prevent.stop="!$event.isComposing&&submit()" />
             <button class="text-button" type="button" @click="cloud?submit():edit('')">{{ cloud?'查找':'取消' }}</button>
@@ -162,6 +162,7 @@ async function remove(){
 .cloud-choice { max-width:100%; min-height:40px; padding:4px 14px; border:1px solid var(--line); border-radius:999px;
   background:var(--surface-alt); color:var(--text); font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cloud-choice[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); }
+.cloud-choice:disabled { opacity:.5; cursor:not-allowed; }
 .cloud-choice.managed { touch-action:none; }
 .cat-line.hit:not(.selected),.cat-cloud .hit { outline:2px solid var(--accent); outline-offset:-2px; }
 .cat-tools { display:grid; gap:8px; margin-top:12px; }

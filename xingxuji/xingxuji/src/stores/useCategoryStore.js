@@ -1,4 +1,4 @@
-import {categoryFor} from '../lib/categories.js'
+import {categoryFor,appendCategoryPin,categoryPinLimit} from '../lib/categories.js'
 import { reactive } from 'vue'
 import { useFilterStore } from './useFilterStore.js'
 import { categoryKey, categoryName } from '../lib/categories.js'
@@ -22,7 +22,7 @@ const visible = module => {
 function setVisible(module,ids) {
   const scope = scopeForCategories()
   const allowed = new Set(list(module).map(row=>row.id))
-  const next = [...new Set(ids)].filter(id=>allowed.has(id)).slice(0,4)
+  const next = [...new Set(ids)].filter(id=>allowed.has(id)).slice(0,categoryPinLimit)
   state.visibleIds[scoped(module)] = next
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey(module))) ?? {}
@@ -59,7 +59,7 @@ async function create(module,input) {
     sort:(rows.at(-1)?.sort ?? -1)+1,is_system:0,created_at:Date.now() }
   await writeCategories(scope,[row])
   state.byModule[key] = [...rows,row]
-  if (key===scoped(module)) setVisible(module,[row.id,...visible(module).map(row=>row.id)])
+  if (key===scoped(module)) setVisible(module,appendCategoryPin(visible(module).map(item=>item.id),row.id))
   return { row,duplicate:false }
 }
 

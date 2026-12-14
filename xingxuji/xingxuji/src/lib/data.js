@@ -710,28 +710,6 @@ export async function setArchived(id, archived, expectedUpdatedAt) {
   notifyChanged()
 }
 
-export async function archiveOlderEntries(before) {
-  if (supabase) {
-    const count = checkedResponse(await supabase.rpc('archive_older_entries', { p_before: before }))
-    notifyChanged()
-    return count
-  }
-  const rows = demoRows()
-  const now = new Date().toISOString()
-  let changed = 0
-  for (const row of rows) {
-    const eligible = ['focus', 'exercise', 'movie', 'trip'].includes(row.kind)
-      || (row.kind === 'task' && row.status === 'done' && row.plan_date < before)
-      || (row.kind === 'book' && row.status === 'finished')
-    if (eligible && !row.is_archived && (row.record_date ?? row.plan_date) < before) {
-      Object.assign(row, { is_archived: true, archived_at: now, updated_at: now })
-      changed += 1
-    }
-  }
-  await storeDemo(rows)
-  return changed
-}
-
 export async function focusStatistics() {
   if (supabase) return checkedResponse(await supabase.rpc('focus_stats_v2'))
   if (localArchiveReady()) return sqliteFocusStatistics()

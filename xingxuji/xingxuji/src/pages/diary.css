@@ -78,8 +78,6 @@ span.diary-calendar-day { opacity: .55; }
 .diary-tag-editor { display: flex; flex-wrap: wrap; align-items: end; gap: .45rem; }
 .diary-tag-editor label { flex: 1 1 10rem; }
 .diary-tag-editor input { min-height: 44px; }
-.diary-privacy { display: flex; align-items: center; gap: .55rem; justify-self: start; font-size: .88rem; }
-.diary-privacy small { display: block; margin-top: .15rem; }
 .diary-clock-note { display: grid; gap: .35rem; justify-items: start; padding: .55rem; border-radius: .5rem; background: var(--accent-soft); }
 @media (max-width: 340px) {
   .diary-calendar { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 0; }

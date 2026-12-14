@@ -6,7 +6,7 @@ import PageHeader from '../components/PageHeader.vue'
 import NotifySettingsEntry from '../components/NotifySettingsEntry.vue'
 import ImageKitSettings from '../components/settings/ImageKitSettings.vue'
 import { appStore } from '../stores/appStore.js'
-import { activeArchiveId, archiveOlderEntries, cloudAuthAvailable, cloudUser, createBackupFile, findBackup, listBackups, restoreRecord,
+import { activeArchiveId, cloudAuthAvailable, cloudUser, createBackupFile, findBackup, listBackups, restoreRecord,
   syncNow, syncStatus } from '../repository/index.ts'
 import { activateArchive, createArchive, listArchives, listTrash, purgeTrash } from '../repository/local/index.ts'
 import { backupPreview, browseBackup, importBackups } from '../repository/local/backups.ts'
@@ -15,8 +15,10 @@ import { disableSync, enableSync, listConflicts, openSyncDecision, planSync, res
 import { configureWebDav, downloadRemoteBackup, listRemoteBackups, runWebDav, webDavStatus } from '../repository/local/webdav.ts'
 import { reconcilePhotoTrash } from '../repository/local/photoFiles.ts'
 import { backupTarget, selectBackupTarget } from '../repository/local/backupTarget.ts'
-import DatePickerWithCalendar from '../components/DatePickerWithCalendar.vue'
-import { localDate } from '../lib/dates.js'
+import PrivacySettings from '../components/settings/PrivacySettings.vue'
+import PrivacyGate from '../components/settings/PrivacyGate.vue'
+import { lockedBackup, isLocked, lockMask } from '../lib/privacy.js'
+import { cloudErrorCategory, cloudSyncMessage } from '../utils/requestWithTimeout.js'
 import { archiveCloudSession, cloudBound } from '../lib/supabase.js'
 import { isNativePlatform } from '../utils/platform.ts'
 
@@ -29,17 +31,19 @@ const target = ref('')
 const name = ref('')
 const route = useRoute()
 const router = useRouter()
-const tab = ref(route.query.tab === 'sync' ? 'sync' : 'backup')
+const tab = ref(['privacy','trash','sync'].includes(route.query.tab) ? route.query.tab : 'backup')
 const busy = ref(false)
 const progress = ref('')
 const notice = ref('')
 const failure = ref('')
 const items = ref([])
-const trash = ref([])
+const rawTrash = ref([])
+const trash = computed(() => rawTrash.value.filter(group => !isLocked(group.table)))
 const trashSelection = ref([])
 const trashDialog = ref(null)
 const trashConfirmation = ref(null)
-const conflicts = ref([])
+const rawConflicts = ref([])
+const conflicts = computed(() => rawConflicts.value.filter(row => !isLocked(row.entity)))
 const remote = ref([])
 const sync = ref({ enabled: false, pending: 0 })
 const dav = ref({ enabled: false })
@@ -57,8 +61,6 @@ const browseError = ref('')
 const plan = ref(null)
 const preExported = ref(false)
 const overwriteDialog = ref(null)
-const archiveCutoff = ref('')
-const confirmArchive = ref(false)
 const native = isNativePlatform()
 const showCloudSync = computed(() => native && tab.value === 'sync')
 const rowText = value => {
@@ -80,7 +82,7 @@ const selectedTrashRows = computed(() => {
 const allTrashSelected = computed(() => trashRows.value.length > 0 && selectedTrashRows.value.length === trashRows.value.length)
 
 async function refresh() {
-  [archived.value, items.value, trash.value, sync.value, conflicts.value, dav.value, target.value] = await Promise.all([
+  [archived.value, items.value, rawTrash.value, sync.value, rawConflicts.value, dav.value, target.value] = await Promise.all([
     listArchives(), listBackups(), listTrash(), syncStatus(), listConflicts(), webDavStatus(), backupTarget(),
   ])
   trashSelection.value = selectedTrashRows.value.map(row => row.key)
@@ -113,7 +115,10 @@ async function act(fn, { update = true } = {}) {
   notice.value = ''
   failure.value = ''
   try { await fn() }
-  catch (error) { failure.value = error.message || '操作失败，请重试。' }
+  catch (error) {
+    failure.value = showCloudSync.value && ['AUTH','NETWORK','SERVER'].includes(cloudErrorCategory(error))
+      ? cloudSyncMessage(error) : error.message || '操作失败，请重试。'
+  }
   finally {
     if (update) await refresh().catch(error => { failure.value ||= error.message })
     progress.value = ''
@@ -169,6 +174,13 @@ async function restore() {
   })
 }
 
+watch(lockMask, () => {
+  browser.value = null
+  search.value = table.value = davSecret.value = ''
+  trashSelection.value = []
+  trashDialog.value?.close()
+  overwriteDialog.value?.close()
+}, { flush:'sync' })
 watch([browser, search, table], async ([file, keyword, module], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
@@ -178,7 +190,7 @@ watch([browser, search, table], async ([file, keyword, module], _, onCleanup) =>
   if (!file) return
   try {
     const rows = await browseBackup(file, keyword, module || undefined)
-    if (current) browsed.value = rows
+    if (current) browsed.value = rows.filter(row => !isLocked(row.table))
   } catch (error) {
     if (current) browseError.value = error.message || '无法读取快照，请重试。'
   } finally {
@@ -188,9 +200,10 @@ watch([browser, search, table], async ([file, keyword, module], _, onCleanup) =>
 
 async function prepareSync() {
   await act(async () => {
+    plan.value = null
     try { plan.value = await planSync() }
     catch (error) {
-      if (error.message !== '请重新登录云同步账号。') throw error
+      if (cloudErrorCategory(error)!=='AUTH') throw error
       await router.push({ name: 'login', query: { from: 'sync' } })
     }
   })
@@ -203,10 +216,13 @@ onMounted(() => {
   } else void act(async () => {})
 })
 watch(showCloudSync, visible => {
-  if (visible && cloudAuthAvailable && cloudBound.value && !cloudUser.value) {
-    void archiveCloudSession().catch(() => {})
+  if (!visible) { plan.value = null; return }
+  if (cloudAuthAvailable && cloudBound.value && !cloudUser.value) {
+    void archiveCloudSession().catch(error => { if (showCloudSync.value) failure.value = cloudSyncMessage(error) })
   }
-})
+  if (!busy.value) void refresh().catch(error=>{ failure.value=cloudSyncMessage(error) })
+},{immediate:true})
+watch([activeArchiveId,()=>cloudUser.value?.id],()=>{plan.value=null})
 watch(activeArchiveId, () => {
   trashSelection.value = []
   if (trashDialog.value?.open) trashDialog.value.close()
@@ -232,14 +248,15 @@ watch(activeArchiveId, () => {
       <div v-if="native"><RouterLink class="btn btn-quiet" :to="{name:'welcome',query:{guide:'1'}}">重看引导</RouterLink></div>
     </div>
     <div class="archive-tabs flex flex-wrap" role="tablist" aria-label="设置类别">
-      <button v-for="[key, text] in [['backup','数据备份与恢复'],['trash','回收站'],...(native ? [['sync','云同步'],['dav','坚果云']] : [])]"
+      <button v-for="[key, text] in [['backup','数据备份与恢复'],['trash','回收站'],...(native ? [['sync','云同步']] : []),['privacy','隐私']]"
         :key="key" type="button" class="btn" :class="tab === key ? 'btn-primary' : 'btn-quiet'" :aria-selected="tab === key"
         role="tab" @click="tab = key">{{ text }}</button>
     </div>
     <p v-if="failure" class="status-error" role="alert">{{ failure }}</p>
     <p v-else-if="progress || notice" role="status">{{ progress || notice }}</p>
 
-    <template v-if="tab === 'backup'">
+    <PrivacyGate v-if="lockedBackup && tab === 'backup'" title="解锁备份与恢复" />
+    <template v-else-if="tab === 'backup'">
       <section class="panel settings-panel grid">
         <h2>本机快照</h2>
         <div v-if="appStore.platform.desktop" class="grid gap-2">
@@ -262,14 +279,30 @@ watch(activeArchiveId, () => {
           </div>
         </div>
       </section>
-      <section class="panel settings-panel grid">
-        <h2>归档旧记录</h2>
-        <form class="archive-field-group grid" @submit.prevent="confirmArchive ? act(async () => {
-          const count = await archiveOlderEntries(archiveCutoff); confirmArchive = false; notice = `已归档 ${count} 条较早记录。`
-        }) : (confirmArchive = true)">
-          <DatePickerWithCalendar v-model="archiveCutoff" label="归档日期" :max="localDate()" required @update:model-value="confirmArchive = false" />
-          <button class="btn btn-quiet justify-self-start" type="submit" :disabled="busy || !archiveCutoff">{{ confirmArchive ? '确认归档' : '归档' }}</button>
-        </form>
+      <section v-if="native" class="panel settings-panel grid">
+        <h2>坚果云快照备份</h2>
+        <p class="muted">上次上传 {{ displayTime(dav.lastUpload) }} · 远端 {{ dav.count || 0 }} 份</p>
+        <p v-if="dav.error" class="status-error">{{ dav.error }}</p>
+        <template v-if="!dav.enabled">
+          <form class="grid gap-2" @submit.prevent="act(async () => { await configureWebDav(davUser, davSecret, true); davSecret = ''; notice = '已开启坚果云快照上传。' })">
+            <label class="field">坚果云账号<input v-model="davUser" required autocomplete="username" /></label>
+            <label class="field">应用密码<input v-model="davSecret" required type="password" autocomplete="off" /></label>
+            <div><button type="submit" class="btn btn-primary" :disabled="busy">同步备份到坚果云</button></div>
+          </form>
+        </template>
+        <div v-else class="flex flex-wrap gap-2">
+          <button class="btn btn-quiet" :disabled="busy" @click="act(async () => { remote = await listRemoteBackups() })">从云端拉取</button>
+          <button class="btn btn-quiet" :disabled="busy" @click="act(async () => { runWebDav(); await runBackup() })">生成并上传快照</button>
+          <button class="btn btn-quiet" :disabled="busy" @click="act(() => configureWebDav('', '', false))">关闭上传</button>
+        </div>
+        <div v-for="id in remote" :key="id" class="archive-line">
+          <span class="break-all">{{ id }}</span>
+          <button class="btn btn-quiet" :disabled="busy" @click="act(async () => {
+            const result = await downloadRemoteBackup(id)
+            tab = 'backup'; selectMode('replace'); imports = [{ ...result, name: id }]
+            notice = '快照已下载并校验。'
+          })">下载并校验</button>
+        </div>
       </section>
       <section v-if="browser" class="panel settings-panel grid">
         <div class="archive-line"><h2>快照记录</h2><button class="btn btn-quiet" type="button" @click="browser = null">关闭</button></div>
@@ -367,7 +400,7 @@ watch(activeArchiveId, () => {
       <p>待同步 {{ sync.pending }} 条 · 上次同步 {{ displayTime(sync.lastSync) }}</p>
       <p v-if="sync.error" class="status-error" role="alert">{{ sync.error }}</p>
       <div class="flex flex-wrap gap-2">
-        <button v-if="!sync.enabled" class="btn btn-primary" :disabled="busy || !cloudUser || !cloudAuthAvailable" @click="prepareSync">启用云同步</button>
+        <button v-if="!sync.enabled" class="btn btn-primary" :disabled="busy || !cloudAuthAvailable" @click="prepareSync">{{ !cloudUser && !cloudBound ? '登录并启用云同步' : failure ? '重试启用云同步' : '启用云同步' }}</button>
         <template v-else>
           <button class="btn btn-primary" :disabled="busy" @click="act(async () => { await syncNow({manual:true}); notice = '同步完成。' })">{{ sync.retryable ? '重试' : '立即同步' }}</button>
           <button class="btn btn-quiet" :disabled="busy" @click="act(async () => {
@@ -379,7 +412,7 @@ watch(activeArchiveId, () => {
       </div>
       <p v-if="!cloudAuthAvailable" class="muted">当前版本未配置云同步服务。</p>
       <div v-if="plan" class="archive-warning">
-        <p>{{ plan.cloud && plan.local ? '本机和云端都有记录。将先生成本机快照，再同步未冲突的记录。' :
+        <p>{{ plan.existing ? '恢复当前档案的云同步，联网后继续上传未完成的记录和照片。' : plan.cloud && plan.local ? '本机和云端都有记录。将先生成本机快照，再同步未冲突的记录。' :
           plan.cloud ? '云端已有记录，是否从云端导入历史数据？' : '可以同步当前档案中的记录和照片缩略图。' }}</p>
         <button class="btn btn-primary" :disabled="busy" @click="act(async () => {
           const { synced } = await enableSync(plan)
@@ -400,36 +433,15 @@ watch(activeArchiveId, () => {
     </section>
     <ImageKitSettings v-if="showCloudSync && cloudAuthAvailable" />
 
-    <section v-if="tab === 'dav'" class="panel settings-panel grid">
-      <h2>坚果云快照备份</h2>
-      <p class="muted">上次上传 {{ displayTime(dav.lastUpload) }} · 远端 {{ dav.count || 0 }} 份</p>
-      <p v-if="dav.error" class="status-error">{{ dav.error }}</p>
-      <template v-if="!dav.enabled">
-        <form class="grid gap-2" @submit.prevent="act(async () => { await configureWebDav(davUser, davSecret, true); davSecret = ''; notice = '已开启坚果云快照上传。' })">
-          <label class="field">坚果云账号<input v-model="davUser" required autocomplete="username" /></label>
-          <label class="field">应用密码<input v-model="davSecret" required type="password" autocomplete="off" /></label>
-          <div><button type="submit" class="btn btn-primary" :disabled="busy">同步备份到坚果云</button></div>
-        </form>
-      </template>
-      <div v-else class="flex flex-wrap gap-2">
-        <button class="btn btn-quiet" :disabled="busy" @click="act(async () => { remote = await listRemoteBackups() })">从云端拉取</button>
-        <button class="btn btn-quiet" :disabled="busy" @click="act(async () => { runWebDav(); await runBackup() })">生成并上传快照</button>
-        <button class="btn btn-quiet" :disabled="busy" @click="act(() => configureWebDav('', '', false))">关闭上传</button>
-      </div>
-      <div v-for="id in remote" :key="id" class="archive-line">
-        <span class="break-all">{{ id }}</span>
-        <button class="btn btn-quiet" :disabled="busy" @click="act(async () => {
-          const result = await downloadRemoteBackup(id)
-          tab = 'backup'; selectMode('replace'); imports = [{ ...result, name: id }]
-          notice = '快照已下载并校验。'
-        })">下载并校验</button>
-      </div>
-    </section>
+    <PrivacySettings v-if="tab === 'privacy'" />
   </section>
 </template>
 
 <style scoped>
 .archive-profile-form, .archive-tabs, .archive-field-group { gap: var(--settings-field-gap); }
+.archive-tabs { display:grid; grid-auto-flow:column; grid-template-columns: minmax(max-content,1.8fr); grid-auto-columns:minmax(max-content,1fr); gap:clamp(4px,1.6vw,12px); }
+.archive-tabs .btn { padding-inline:clamp(4px,1.5vw,16px); white-space:nowrap; }
+@media(max-width:350px) { .archive-tabs { grid-template-columns:1fr 1fr; grid-auto-flow:row; } }
 .archive-profile-form .field { flex: 1 1 11rem; }
 .archive-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; align-items: center; border-top: 1px solid var(--line); padding-top: .65rem; min-width: 0; }
 .archive-line > span { overflow-wrap: anywhere; min-width: 0; }

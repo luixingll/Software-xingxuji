@@ -1,6 +1,6 @@
 {
   "name": "xingxuji",
-  "version": "2.2.2",
+  "version": "2.4.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -46,8 +46,11 @@
     "lunar-javascript": "^1.7.8",
     "pinia": "^3.0.4",
     "sql.js": "^1.17.0",
+    "three": "0.180.0",
+    "topojson-client": "3.1.0",
     "vue": "3.5.45",
-    "vue-router": "4.6.4"
+    "vue-router": "4.6.4",
+    "world-atlas": "2.0.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.2",

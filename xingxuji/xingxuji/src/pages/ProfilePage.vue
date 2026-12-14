@@ -1,4 +1,6 @@
 <script setup>
+import PrivacySettings from '../components/settings/PrivacySettings.vue'
+import { lockedBackup, lockMask } from '../lib/privacy.js'
 import NotifySettingsEntry from '../components/NotifySettingsEntry.vue'
 import ImageKitSettings from '../components/settings/ImageKitSettings.vue'
 import WebRecordTrash from '../components/settings/WebRecordTrash.vue'
@@ -294,10 +296,11 @@ async function save() {
       <NotifySettingsEntry v-if="supabase" />
       <section v-if="supabase" class="panel profile-section" aria-label="数据备份">
         <h2>数据备份</h2>
-        <button type="button" class="btn btn-quiet justify-self-start" @click="backupOpen=true">数据备份与归档</button>
+        <button type="button" class="btn btn-quiet justify-self-start" :disabled="lockedBackup" @click="backupOpen=true">数据备份与恢复</button>
       </section>
       <ImageKitSettings v-if="supabase" />
-      <WebRecordTrash v-if="supabase" />
+      <WebRecordTrash v-if="supabase" :key="lockMask" />
+      <p v-if="supabase && lockedBackup" class="muted">请在下方隐私设置中解锁后使用备份与恢复。</p>
       <section class="panel profile-section" aria-labelledby="profile-account-heading">
         <header class="profile-account-header">
           <h2 id="profile-account-heading">{{ supabase ? '账号' : '本地档案' }}</h2>
@@ -333,8 +336,9 @@ async function save() {
         </button>
       </footer>
     </form>
+    <PrivacySettings v-if="supabase" :key="user.id" />
   </section>
-  <WebBackupDialog v-if="backupOpen" @close="backupOpen=false" />
+  <WebBackupDialog v-if="backupOpen && !lockedBackup" @close="backupOpen=false" />
 
   <dialog ref="avatarDialog" class="panel profile-dialog" aria-labelledby="profile-avatar-title" @cancel="processing && $event.preventDefault()">
     <header class="profile-dialog-heading">

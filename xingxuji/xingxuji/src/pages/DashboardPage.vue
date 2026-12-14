@@ -1,4 +1,7 @@
 <script setup>
+import { privacyActivity } from '../repository/privacyActivity.js'
+import { privacy, protectedKind } from '../lib/privacy.js'
+import { Sparkles } from 'lucide-vue-next'
 import PagedFeed from '../components/PagedFeed.vue'
 import LoadState from '../components/LoadState.vue'
 import { ArrowUpRight, BookOpen, CalendarDays, Check, Clock3, Feather, Film, Footprints, Hourglass, MapPin, NotebookPen, Timer, UsersRound } from 'lucide-vue-next'
@@ -18,6 +21,13 @@ import { isNativeApp } from '../utils/platform.ts'
 
 const now = ref(new Date())
 const summary = ref(null)
+const signals = ref([])
+const publicRows = rows => rows.filter(row => !protectedKind(row.kind))
+function publicSummary(data) {
+  if (!data) return null
+  const recent = publicRows(data.recent)
+  return { ...data, recent, recentTotal:data.recentTotal - (data.recent.length - recent.length) }
+}
 const trendExpanded = ref(false)
 const activityExpanded = ref(false)
 const error = ref('')
@@ -59,7 +69,7 @@ function dismissBirthday() {
 const shortcuts = [
   { path: '/study', name: '时光小屋', note: '番茄计时 · 待办任务', icon: Timer, theme: 'violet' },
   { path: '/habits', name: '岁月循记', note: '习惯打卡 · 重要日记录', icon: CalendarDays, theme: 'sage' },
-  { path: '/wanxiang', name: '万象留痕', note: '阅读·运动·观影·旅行·情谊', icon: BookOpen, theme: 'oat' },
+  { path: '/wanxiang', name: '万象留痕', note: '阅读·运动·观影·旅行·情谊·随笔', icon: BookOpen, theme: 'oat' },
 ]
 const [studyShortcut, habitsShortcut, recordsShortcut] = shortcuts
 const activity = {
@@ -98,7 +108,7 @@ function relativeDate(timestamp) {
   return timeFormat.format(new Date(timestamp))
 }
 
-async function loadNext(number) { return { rows: await dashboardActivity(number) } }
+async function loadNext(number) { return { rows: publicRows(await dashboardActivity(number)) } }
 function retryLoad() { invalidatePages('home'); return load() }
 
 function activityTarget(entry) {
@@ -117,8 +127,10 @@ async function load() {
   error.value = ''
   if (!summary.value) pending.value = true
   try {
-    const result = await dashboardSummary(1)
+    const [data, presence] = await Promise.all([dashboardSummary(1), privacyActivity(day).catch(() => [])])
+    const result = publicSummary(data)
     if (version !== loadVersion || scope.value !== owner || today.value !== day) return
+    signals.value = presence
     summary.value = result
     cachedAt.value = 0
     writeDashboardSnapshot(owner, day, result)
@@ -134,12 +146,13 @@ async function load() {
 watch([scope,today], ([owner,day]) => {
   loadVersion++
   const cached = readDashboardSnapshot(owner, day)
-  summary.value = cached?.summary ?? null
+  signals.value = []
+  summary.value = publicSummary(cached?.summary)
   cachedAt.value = cached?.savedAt ?? 0
   error.value = ''
   pending.value = !cached
 }, { immediate:true, flush:'sync' })
-watch(scope, load)
+watch([scope, () => privacy.value.diaryFeed, () => privacy.value.wishFeed], () => { signals.value = []; void load() })
 watch(() => user.value?.id, readDismissal, { immediate: true })
 onMounted(() => {
   stopClock = startTaskClock(() => { now.value = new Date(); void load() })
@@ -204,15 +217,15 @@ onBeforeUnmount(() => {
       <section class="panel insight-panel flows" aria-labelledby="activity-heading">
         <div class="insight-heading"><h2 id="activity-heading">今日动态</h2></div>
         <LoadState v-if="pending" state="loading" />
-        <p v-else-if="summary && !summary.recent.length" class="activity-empty muted">今天还没有记录。 <RouterLink to="/wanxiang">去记录 ›</RouterLink></p>
+        <div v-for="kind in signals" :key="kind" class="activity-item">
+          <span class="palette-icon sage"><component :is="kind === 'diary' ? NotebookPen : Sparkles" :size="16" aria-hidden="true" /></span>
+          <span class="activity-copy"><strong>{{ kind === 'diary' ? '写了一篇日记' : '许下了一个愿望' }}</strong></span>
+        </div>
+        <p v-if="!pending && summary && !signals.length && !summary.recent.length" class="activity-empty muted">今天还没有记录。 <RouterLink to="/wanxiang">去记录 ›</RouterLink></p>
         <PagedFeed v-else-if="summary" :key="activityExpanded" tag="ul" row-tag="li" list-class="activity-list" :estimate="56"
           :first="activityExpanded ? summary.recent : summary.recent.slice(0,4)" :total="activityExpanded ? summary.recentTotal : Math.min(4,summary.recentTotal)" :load-page="loadNext">
           <template #default="{ row: entry }">
-            <div v-if="entry.kind === 'diary'" class="activity-item">
-              <span class="palette-icon sage"><NotebookPen :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
-              <span class="activity-copy"><strong>写了一篇日记</strong></span>
-            </div>
-            <RouterLink v-else :to="activityTarget(entry)" class="activity-item">
+            <RouterLink :to="activityTarget(entry)" class="activity-item">
               <span class="palette-icon" :class="[activity[entry.kind].theme,`record-theme-${entry.kind}`]"><component :is="activityIcon(entry)" :size="16" :stroke-width="1.7" aria-hidden="true" /></span>
               <span class="activity-copy"><strong>{{ entry.title }}</strong><small class="tabular-nums">{{ activity[entry.kind].type }}{{ entry.duration_sec ? ` · ${formatAccountDuration(entry.duration_sec)}` : '' }}</small></span>
               <time :datetime="entry.created_at">{{ relativeDate(entry.created_at) }}</time>

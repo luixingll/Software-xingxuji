@@ -1,6 +1,8 @@
 <script setup>
+import PrivacyGate from './components/settings/PrivacyGate.vue'
+import { startPrivacy, isLocked, lockMask } from './lib/privacy.js'
 import RecordSaveNotice from './components/RecordSaveNotice.vue'
-import { BookOpen, CalendarDays, Home, Moon, Search, Sun, Timer, WandSparkles } from 'lucide-vue-next'
+import { BookOpen, CalendarDays, Home, Orbit, Moon, Search, Sun, Timer, WandSparkles } from 'lucide-vue-next'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { activeArchiveId, demoMode, signOut, startLocalArchiveMaintenance, syncStatus, user } from './repository/index.ts'
@@ -26,6 +28,7 @@ import { localArchiveBuild } from './lib/ai/archiveBuild.js'
 
 const SyncConflictDialog = defineAsyncComponent(() => import('./components/SyncConflictDialog.vue'))
 const SearchPalette = defineAsyncComponent(() => import('./components/SearchPalette.vue'))
+onUnmounted(startPrivacy())
 const route = useRoute()
 const router = useRouter()
 const topbarTitle = computed(() => route.meta.title)
@@ -72,6 +75,7 @@ watch([navOpen,activeArchiveId], async ([open, archive], _, onCleanup) => {
 
 const navigation = [
   { path: '/home', name: '动态首页', key: 'home', icon: Home },
+  { path:'/atlas', name:'人生星图', key:'atlas', icon:Orbit },
   { path: '/study', name: '时光小屋', key: 'study', icon: Timer },
   { path: '/habits', name: '岁月循记', key: 'habits', icon: CalendarDays },
   { path: '/wanxiang', name: '万象留痕', key: 'records', icon: BookOpen },
@@ -243,15 +247,16 @@ function searchShortcut(event) {
           <button type="button" class="btn btn-quiet" @click="dismissBackupWarning">关闭提示</button>
         </div>
         <RouterView v-if="route.name === 'archive-settings'" :key="activeArchiveId" />
+        <PrivacyGate v-else-if="isLocked(route.name)" :key="[user.id,activeArchiveId,route.name].join()" :title="route.meta.title" />
         <RouterView v-else v-slot="{ Component }">
-          <component :is="Component" :key="`${user.id}:${activeArchiveId}:${route.name === 'smart-entry-edit' ? '/smart-entry' : route.name === 'social' ? route.name : route.path}`" />
+          <component :is="Component" :key="`${user.id}:${activeArchiveId}:${route.name === 'atlas' ? 'atlas-' + lockMask : route.name === 'smart-entry-edit' ? '/smart-entry' : route.name === 'social' ? route.name : route.path}`" />
         </RouterView>
       </main>
     </div>
 
     <SearchPalette v-if="searchOpen" @close="searchOpen = false" />
     <RecordSaveNotice />
-    <SyncConflictDialog v-if="currentSyncConflict" :key="currentSyncConflict.id" :decision="currentSyncConflict" />
+    <SyncConflictDialog v-if="currentSyncConflict && !isLocked(currentSyncConflict.entity)" :key="currentSyncConflict.id" :decision="currentSyncConflict" />
     <p v-if="exitHint" class="app-exit-hint panel" role="status">{{ exitHint }}</p>
   </div>
 </template>

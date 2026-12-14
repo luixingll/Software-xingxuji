@@ -47,7 +47,7 @@ const voice=useArchiveVoice(transcript=>{
   session.source=text
   if (gesture.value==='edit') void nextTick(()=>sourceField.value?.focus())
   else void parse()
-})
+},archiveReady)
 const voiceHint=computed(()=>voice.denied.value?'麦克风权限未开启':voice.available.value?'按住说话，左滑取消，右滑编辑，松开发送，最长 60 秒':'设备的离线语音识别不可用')
 function holdVoice(event) {
   if (voicePointer!==undefined || voice.recording.value || event.repeat) return
@@ -83,7 +83,7 @@ watch(voice.recording,active=>{
   clearInterval(clock)
   if (!active) { voicePointer=undefined; return }
   seconds.value=0
-  clock=setInterval(()=>{ if(seconds.value<60) seconds.value++ },1000)
+  clock=setInterval(()=>{ if(!voice.finishing.value && seconds.value<60) seconds.value++ },1000)
 })
 const inputLocked=computed(()=>!archiveReady.value || Boolean(current.value||session.result||busy.value))
 const habitDraft = computed(()=>edit.value || session.result)
@@ -278,10 +278,10 @@ function useNewHabit(habit) {
           <div v-if="voice.recording.value" class="voice-screen" :data-action="gesture">
             <div class="voice-live" role="status">
               <p ref="bubble" class="voice-bubble">{{ voice.partial.value || (voice.starting.value?'正在准备麦克风…':'正在听…') }}</p>
-              <strong>{{ gesture==='cancel'?'松开取消':gesture==='edit'?'松开编辑':'松开发送' }}</strong>
+              <strong>{{ voice.finishing.value?'正在完成转写…':gesture==='cancel'?'松开取消':gesture==='edit'?'松开编辑':'松开发送' }}</strong>
               <small>{{ seconds }} / 60 秒</small>
             </div>
-            <div class="voice-targets">
+            <div v-if="!voice.finishing.value" class="voice-targets">
               <span :class="{active:gesture==='cancel'}">← 左滑取消</span>
               <span :class="{active:gesture==='edit'}">右滑编辑 →</span>
             </div>

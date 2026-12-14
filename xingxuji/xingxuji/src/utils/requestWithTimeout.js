@@ -21,6 +21,19 @@ export function cloudErrorCategory(error) {
   return 'BIZ'
 }
 
+// Only retry idempotent reads. A new builder is needed after the first signal aborts.
+export async function retryCloudRead(read, current, wait = ms => new Promise(resolve=>setTimeout(resolve,ms))) {
+  for (const delay of [0,500,1500]) {
+    if (delay) await wait(delay)
+    if (!current()) throw new Error('档案或登录账号已切换。')
+    try {
+      return await requestWithTimeout(read)
+    } catch (e) {
+      if (!['NETWORK','SERVER'].includes(cloudErrorCategory(e)) || delay===1500) throw e
+    }
+  }
+}
+
 export function cloudSyncMessage(error) {
   const category = cloudErrorCategory(error)
   if (category === 'AUTH') return '登录状态已失效，请重新登录后再同步'

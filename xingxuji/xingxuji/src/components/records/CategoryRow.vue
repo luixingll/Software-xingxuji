@@ -24,14 +24,11 @@ function choose(row){model.value=model.value===row.id?null:row.id;notice.value='
         aria-haspopup="dialog" @click="open=true">{{ rows.length?'…':'＋ 添加分类' }}</button>
     </div>
   </fieldset>
-  <div v-else class="cat-row" aria-label="分类">
+  <div v-else-if="rows.length" class="cat-row" aria-label="分类">
     <span>分类</span>
-    <template v-if="rows.length">
       <button v-for="row in editorRows" :key="row.id" type="button" class="cat-chip" :title="row.name"
         :aria-pressed="model===row.id" @click="choose(row)">{{ row.name }}</button>
       <button ref="trigger" type="button" class="cat-chip cat-more" aria-label="更多分类" aria-haspopup="dialog" @click="open=true">…</button>
-    </template>
-    <button v-else ref="trigger" type="button" class="cat-chip cat-add" @click="open=true">＋ 添加分类</button>
   </div>
 <component v-if="open" :is="mode==='edit'?CategoryListSheet:CategoryCloudSheet" :module="module" :model-value="model" @pick="model=$event" @notice="notice=$event" @close="close"/>
 <span v-if="notice" role="status" class="cat-toast">{{notice}}</span></div>

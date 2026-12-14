@@ -39,6 +39,7 @@ export const imageKitRequired = computed(() => Boolean(cloudUser.value && (supab
 export const imageKitWifiOnly = computed(() => { modeVersion.value; return localStorage.getItem('xingxuji:imagekit-wifi') !== 'false' })
 export const imageKitDataSaver = computed(() => { modeVersion.value; return localStorage.getItem('xingxuji:imagekit-save-data') === 'true' })
 export const imageKitProgress = ref(null)
+export const imageKitWaitingWifi = ref(false)
 const auditResult = ref(null)
 export const imageKitAuditIssues = computed(() =>
   auditResult.value && auditResult.value.scope === accountScope.value && auditResult.value.owner === cloudUser.value?.id ? auditResult.value.count : 0)
@@ -266,7 +267,7 @@ function executeJob(context, job, onProgress, onNotice) {
     } catch (error) {
       const pending = await imageKitStorage('queue','get',job.key)
       if (pending && !controller.signal.aborted) await imageKitStorage('queue','put',{ ...pending,attempts:attempt,error:true,
-        retryAt:Date.now() + Math.min(900_000, 60_000 * 2 ** Math.min(attempt-1,4)) })
+        retryAt:Date.now() + ([2500,8000,25000][attempt-1] ?? Math.min(900_000,60_000*2**Math.min(attempt-4,4))) })
       throw error
     }
   }
@@ -341,13 +342,25 @@ export async function resolveImageKitAvatar(url, owner, { original=false, signal
 }
 
 let queueWork
-export function flushImageKitQueue({ client, owner, scope, reset = false } = {}) {
-  if (queueWork) return queueWork
-  queueWork = runImageKitQueue({ client,owner,scope,reset }).finally(()=>{ queueWork=undefined; imageKitProgress.value=null })
+export function flushImageKitQueue({ client, owner, scope, reset = false, allowMobile = false } = {}) {
+  const currentScope=accountScope.value, currentOwner=cloudUser.value?.id
+  if (queueWork) {
+    if (!reset) return queueWork
+    // A foreground retry must run even when a background scan was already in progress.
+    return queueWork.catch(()=>{}).then(()=>{
+      if (currentScope !== accountScope.value || currentOwner !== cloudUser.value?.id) return 0
+      return flushImageKitQueue({client,owner,scope,reset,allowMobile})
+    })
+  }
+  queueWork = runImageKitQueue({ client,owner,scope,reset,allowMobile }).finally(()=>{
+    queueWork=undefined
+    imageKitProgress.value=null
+    window.dispatchEvent(new Event('xingxuji:imagekit-status'))
+  })
   return queueWork
 }
 
-async function runImageKitQueue({ client,owner,scope,reset }) {
+async function runImageKitQueue({ client,owner,scope,reset,allowMobile }) {
   if (navigator.onLine === false || !accountScope.value || !cloudUser.value) return 0
   const context = client ? {client,owner,scope} : await identity()
   if (context.owner !== cloudUser.value?.id || context.scope !== accountScope.value) return 0
@@ -377,11 +390,13 @@ async function runImageKitQueue({ client,owner,scope,reset }) {
     const { registerPlugin } = await import('@capacitor/core')
     return requestWithTimeout(()=>registerPlugin('ModelDevice').mediaNetwork(),1500).catch(()=>null)
   })() : null
-  const restricted = appStore.platform.native && imageKitWifiOnly.value && !(mobileState?.wifi ?? connection?.type==='wifi')
+  const restricted = !allowMobile && appStore.platform.native && imageKitWifiOnly.value && !(mobileState?.wifi ?? (connection?.type==='wifi'))
+  if (!sameAccount(context)) return 0
+  imageKitWaitingWifi.value = Boolean(restricted && known.some(job=>!['delete','attach'].includes(job.operation)))
   const lowPower = mobileState?.lowPower || imageKitDataSaver.value || connection?.saveData
   const width = lowPower ? 1 : appStore.platform.native ? 2 : 4
   const runnable = known.filter(job => job.retryAt <= Date.now() && (job.operation === 'delete'
-    || (!restricted && imageKitSettings.value && (job.operation !== 'attach' || !native || imageKitRequired.value)))).slice(0,50)
+    || (imageKitSettings.value && (job.operation === 'attach' ? (!native || imageKitRequired.value) : !restricted)))).slice(0,50)
   let done = 0
   let uploaded = 0
   if (runnable.length) imageKitProgress.value = { done,total:runnable.length }
@@ -394,6 +409,15 @@ async function runImageKitQueue({ client,owner,scope,reset }) {
         if (await executeJob(context,job).catch(()=>null)) uploaded++
         imageKitProgress.value = { done:++done,total:runnable.length }
       }))
+    }
+  }
+  // A successful upload can create a new attachment after the queue snapshot.
+  if (native && uploaded && imageKitRequired.value && sameAccount(context)) {
+    const attachments = (await imageKitStorage('queue','getAll')).filter(job =>
+      owned(job) && job.operation==='attach' && !job.attempts && !known.some(old=>old.key===job.key))
+    for (const job of attachments) {
+      if (!sameAccount(context)) return 0
+      await executeJob(context,job).catch(()=>null)
     }
   }
   const remaining = (await imageKitStorage('queue','getAll')).filter(job => owned(job) && job.operation!=='delete')
@@ -411,7 +435,7 @@ export async function imageKitQueueStatus() {
   if (!scope) return 0
   const owner = cloudUser.value?.id
   const jobs = (await imageKitStorage('queue','getAll')).filter(job => job.scope === scope && (!owner || job.owner === owner)
-    && job.operation !== 'delete' && (!native || job.operation !== 'attach'))
+    && job.operation !== 'delete' && (!native || imageKitRequired.value || job.operation !== 'attach'))
   const ids = new Set(jobs.map(job=>job.id))
   if (native) for (const source of await (await import('../repository/local/photoFiles.ts')).localBackfillPhotos(scope)) ids.add(newImageKitPhotoId(source.uuid))
   return ids.size
@@ -583,8 +607,10 @@ export function startImageKitQueue() {
       const next = jobs.reduce((min,job) => job.scope === scope && job.owner === owner && (job.operation === 'delete'
         || (canUpload && (job.operation !== 'attach' || !native || imageKitRequired.value)))
         ? Math.min(min,job.retryAt) : min, Infinity)
-      if (!disposed) timer = setTimeout(retry,Math.min(300_000,Math.max(appStore.platform.native && imageKitWifiOnly.value ? 30_000 : 1000,next-Date.now())))
-    } catch { /* Foreground, login or connectivity can restore the queue. */ }
+      if (!disposed) timer = setTimeout(retry,Math.min(300_000,Math.max(imageKitWaitingWifi.value && next<=Date.now() ? 15_000 : 1000,next-Date.now())))
+    } catch {
+      if (!disposed && navigator.onLine!==false) timer=setTimeout(retry,15_000)
+    }
     finally {
       running = false
       if (resetPending && !disposed && !document.hidden && navigator.onLine !== false && cloudUser.value) void retry()
@@ -600,14 +626,14 @@ export function startImageKitQueue() {
     }
     trigger()
   },{ flush:'sync' })
-  const stopResume = watch(nativeActive,active => { if (active) trigger() })
+  const stopResume = watch(nativeActive,active => { if (active) reconnect() })
   const otherTab = () => { modeVersion.value++; window.dispatchEvent(new Event('xingxuji:imagekit-change')) }
   window.addEventListener('online',reconnect)
   window.addEventListener('focus',trigger)
   window.addEventListener('xingxuji:imagekit-change',trigger)
   window.addEventListener('xingxuji:archive-mutation',trigger)
   document.addEventListener('visibilitychange',trigger)
-  navigator.connection?.addEventListener?.('change',trigger)
+  navigator.connection?.addEventListener?.('change',reconnect)
   sharedChannel?.addEventListener('message',otherTab)
   void retry()
   return () => {
@@ -620,7 +646,7 @@ export function startImageKitQueue() {
     window.removeEventListener('xingxuji:imagekit-change',trigger)
     window.removeEventListener('xingxuji:archive-mutation',trigger)
     document.removeEventListener('visibilitychange',trigger)
-    navigator.connection?.removeEventListener?.('change',trigger)
+    navigator.connection?.removeEventListener?.('change',reconnect)
     sharedChannel?.removeEventListener('message',otherTab)
   }
 }

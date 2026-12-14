@@ -1,3 +1,4 @@
+import { isLocked, lockMask } from './privacy.js'
 import { supabase, user } from './supabase.js'
 
 export const searchKinds = {
@@ -17,13 +18,21 @@ export function recordTarget({ kind, id, day }) {
 
 export async function searchRecords({ term, kind = '', year = '', page = 1, signal }) {
   const query = Array.from(term.trim()).slice(0,100).join('')
-  if (!query) return []
+  if (!query || isLocked(kind)) return []
   if (!supabase) return (await import('../repository/local/recordLookup.ts')).sqliteSearch(query,kind,year,page)
-  const request = supabase.rpc('search_owned_records',{ p_term:query, p_kind:kind || null, p_year:Number(year) || null, p_page:page })
-  if (signal) request.abortSignal(signal)
-  const { data,error } = await request
-  if (error) throw error
-  return data
+  // Cloud RPC pages overlap by one row. Filter before deciding whether another page is visible.
+  const restricted = !kind && lockMask.value
+  const start = restricted ? (page - 1) * searchSize : 0
+  const matches = []
+  for (let n = restricted ? 1 : page; ; n++) {
+    const request = supabase.rpc('search_owned_records',{ p_term:query, p_kind:kind || null, p_year:Number(year) || null, p_page:n })
+    if (signal) request.abortSignal(signal)
+    const { data,error } = await request
+    if (error) throw error
+    matches.push(...data.slice(0,restricted ? searchSize : searchSize+1).filter(row => !isLocked(row.kind)))
+    if (!restricted || matches.length > start + searchSize || data.length <= searchSize || signal?.aborted) break
+  }
+  return matches.slice(start,start + searchSize + 1)
 }
 
 export async function readSearchDetail(kind,id) {

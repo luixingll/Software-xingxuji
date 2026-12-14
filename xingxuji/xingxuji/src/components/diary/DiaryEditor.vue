@@ -123,10 +123,6 @@ async function reload() {
             @click="draft.tags = draft.tags.filter(item => item !== tag)">{{ tag }} <X :size="14" aria-hidden="true" /></button>
         </li>
       </ul>
-      <label class="diary-privacy diary-touch">
-        <input v-model="draft.is_private" type="checkbox" role="switch" :true-value="false" :false-value="true" />
-        <span>允许出现在今日动态<small class="muted">开启后只显示「写了一篇日记」。</small></span>
-      </label>
     <template #actions>
       <button class="btn btn-primary diary-touch" type="submit" :disabled="locked || conflict"><Check :size="17" aria-hidden="true" /> 保存</button>
     </template>

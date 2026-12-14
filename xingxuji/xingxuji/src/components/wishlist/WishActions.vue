@@ -15,5 +15,5 @@ const actions = computed(() => [
 </script>
 
 <template>
-  <RecordActions :name="wish.title" :items="actions" :busy="busy" @select="emit('action',$event,wish)" />
+  <RecordActions :detail="detail" :star-key="'wish:'+wish.id" :name="wish.title" :items="actions" :busy="busy" @select="emit('action',$event,wish)" />
 </template>

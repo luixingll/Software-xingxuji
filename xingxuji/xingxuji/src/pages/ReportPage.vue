@@ -1,4 +1,5 @@
 <script setup>
+import { lockMask, isLocked, lockedNames } from '../lib/privacy.js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChartColumn, ChevronLeft, ChevronRight, Download, ImageDown } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
@@ -16,19 +17,33 @@ const annual = ref(false)
 const month = ref(localDate().slice(0,7))
 const start = computed(() => annual.value ? month.value.slice(0,4)+'-01-01' : month.value+'-01')
 const title = computed(() => periodLabel(start.value, annual.value))
-const key = computed(() => [user.value?.id, annual.value, start.value].join('/'))
+const key = computed(() => [user.value?.id, annual.value, start.value, lockMask.value].join('/'))
 const result = ref(null), error = ref(''), loading = ref(false)
 const reportElement = ref(null), dialog = ref(null), imageUrl = ref(''), busy = ref(false), exportError = ref('')
 const filename = computed(() => '星序集-回望-'+start.value.slice(0,annual.value ? 4 : 7))
 let revision = 0, stop
 
+function mask(report) {
+  if (!report || !lockMask.value) return report
+  const visible = { ...report, activeDate:null }
+  if (isLocked('diary')) {
+    visible.activity -= report.diary.count
+    visible.diary = { count:0, words:0, average:null, streak:null, moods:{} }
+  }
+  if (isLocked('wish')) {
+    visible.activity -= report.wish.made + report.wish.fulfilled
+    visible.wish = { count:0, made:0, fulfilled:0, rate:null, titles:[] }
+  }
+  visible.activity = Math.max(0, visible.activity)
+  return visible
+}
 async function load(clear = false) {
   if (clear) invalidateReviews()
   const request = ++revision, id = key.value
   error.value = ''
   try {
     const data = await cachedReview(id, () => fetchReview(start.value, annual.value))
-    if (request === revision) result.value = data
+    if (request === revision) result.value = { current:mask(data.current), previous:mask(data.previous) }
   } catch (cause) {
     if (request === revision) error.value = cause.message || '暂时无法读取报告。'
   } finally {
@@ -102,6 +117,7 @@ function json() {
         <button class="icon-btn" :aria-label="annual ? '下一年' : '下个月'" @click="shift(1)"><ChevronRight :size="18" /></button>
       </div>
     </div>
+    <p v-if="lockMask" class="muted">{{ lockedNames }}已锁定，相关统计已隐藏。</p>
     <p v-if="error" role="alert" class="status-error">{{ error }} <button class="btn btn-quiet" @click="load(true)">重试</button></p>
     <p v-else-if="loading" role="status" class="muted">正在整理记录…</p>
     <template v-else-if="result">

@@ -14,6 +14,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import com.k2fsa.sherpa.onnx.OnlineModelConfig;
 import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig;
@@ -27,6 +28,9 @@ import com.k2fsa.sherpa.onnx.OnlineStream;
 public class OfflineVoicePlugin extends Plugin {
     private static final int SAMPLE_RATE = 16000;
     private OfflineVoiceModel voiceModel;
+    private final VoiceEngine<OnlineRecognizer> engine =
+        new VoiceEngine<>(this::createRecognizer, OnlineRecognizer::release, 90_000);
+    private boolean destroyed;
     private String phase = "missing";
     private long bytes;
     private boolean installing;
@@ -74,6 +78,21 @@ public class OfflineVoicePlugin extends Plugin {
     }
 
     @PluginMethod
+    public synchronized void prepare(PluginCall call) {
+        if (!destroyed && !installing && active == null && voiceModel.installed()) {
+            // Speculative only. A failed load is retried by the next actual recording.
+            engine.submit(recognizer -> "");
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public synchronized void unload(PluginCall call) {
+        if (!destroyed) engine.unload(() -> {});
+        call.resolve();
+    }
+
+    @PluginMethod
     public synchronized void downloadModel(PluginCall call) {
         if (installing || active != null) {
             call.reject("语音包或语音输入正在使用。");
@@ -109,6 +128,12 @@ public class OfflineVoicePlugin extends Plugin {
             call.reject("请在下载或录音结束后删除语音包。");
             return;
         }
+        installing = true;
+        engine.unload(() -> finishDelete(call));
+    }
+
+    private synchronized void finishDelete(PluginCall call) {
+        installing = false;
         try {
             voiceModel.delete();
             progress("missing", 0);
@@ -121,7 +146,7 @@ public class OfflineVoicePlugin extends Plugin {
 
     @PluginMethod
     public synchronized void start(PluginCall call) {
-        if (installing || !voiceModel.installed()) {
+        if (destroyed || installing || !voiceModel.installed()) {
             call.reject("请先联网下载离线语音包。");
             return;
         }
@@ -141,7 +166,7 @@ public class OfflineVoicePlugin extends Plugin {
     @PluginMethod
     public synchronized void stop(PluginCall call) {
         if (active != null) {
-            active.cancelled = Boolean.TRUE.equals(call.getBoolean("cancel"));
+            active.cancelled |= Boolean.TRUE.equals(call.getBoolean("cancel"));
             active.stop();
         }
         call.resolve();
@@ -150,7 +175,16 @@ public class OfflineVoicePlugin extends Plugin {
     @Override
     protected synchronized void handleOnPause() {
         if (active != null) { active.cancelled = true; active.stop(); }
+        if (!destroyed) engine.unload(() -> {});
         super.handleOnPause();
+    }
+
+    @Override
+    protected synchronized void handleOnDestroy() {
+        destroyed = true;
+        if (active != null) { active.cancelled = true; active.stop(); }
+        engine.close();
+        super.handleOnDestroy();
     }
 
     private void recognize(PluginCall call, Recording recording) {
@@ -181,7 +215,6 @@ public class OfflineVoicePlugin extends Plugin {
 
     @android.annotation.SuppressLint("MissingPermission")
     private String recognizeRecording(Recording recording) throws Exception {
-        File root = voiceModel.directory();
         if (recording.stopped) return "";
         int minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -194,14 +227,16 @@ public class OfflineVoicePlugin extends Plugin {
             if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Microphone unavailable");
             recorder.startRecording();
         }
+        long startedAt = SystemClock.elapsedRealtime();
         notifyListeners("voiceStarted", new JSObject());
-        long deadline = SystemClock.elapsedRealtime() + 60000;
+        long deadline = startedAt + 60000;
         // Capture while the recognizer loads, including short utterances released during startup.
         LinkedBlockingQueue<float[]> audio = new LinkedBlockingQueue<>();
         Thread reader = new Thread(() -> {
-            short[] samples = new short[1600];
+            short[] samples = new short[SAMPLE_RATE / 50]; // 20 ms
             int remaining = SAMPLE_RATE * 60;
             try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
                 while (!recording.stopped && remaining > 0 && SystemClock.elapsedRealtime() < deadline) {
                     int count = recorder.read(samples, 0, Math.min(remaining, samples.length));
                     if (count < 0) {
@@ -222,50 +257,63 @@ public class OfflineVoicePlugin extends Plugin {
             }
         }, "xingxuji-mic");
         reader.start();
-        try { return decode(root, recording, audio); }
-        finally {
+        try {
+            Future<String> decoded;
+            synchronized (this) {
+                if (recording.cancelled || destroyed) return "";
+                decoded = engine.submit(recognizer -> decode(recognizer, recording, audio, startedAt));
+            }
+            return decoded.get();
+        } finally {
             recording.stop();
             reader.join();
         }
     }
 
-    private String decode(File root, Recording recording, LinkedBlockingQueue<float[]> audio) throws Exception {
+    private OnlineRecognizer createRecognizer() {
+        File root = voiceModel.directory();
         OnlineParaformerModelConfig paraformer = new OnlineParaformerModelConfig();
         paraformer.setEncoder(new File(root, "encoder.int8.onnx").getPath());
         paraformer.setDecoder(new File(root, "decoder.int8.onnx").getPath());
         OnlineModelConfig model = new OnlineModelConfig();
         model.setParaformer(paraformer);
         model.setTokens(new File(root, "tokens.txt").getPath());
-        model.setNumThreads(2);
+        model.setModelType("paraformer");
+        model.setNumThreads(Runtime.getRuntime().availableProcessors() >= 6 ? 3 : 2);
         OnlineRecognizerConfig config = new OnlineRecognizerConfig();
         config.setModelConfig(model);
         config.setEnableEndpoint(false);
-        OnlineRecognizer recognizer = new OnlineRecognizer(null, config);
+        return new OnlineRecognizer(null, config);
+    }
+
+    private String decode(OnlineRecognizer recognizer, Recording recording, LinkedBlockingQueue<float[]> audio,
+                          long startedAt) throws Exception {
+        if (recording.cancelled) return "";
+        OnlineStream stream = recognizer.createStream("");
         try {
-            OnlineStream stream = recognizer.createStream("");
-            try {
-                String last = "";
-                while (!recording.cancelled) {
-                    float[] input = audio.take();
-                    if (input.length == 0) break;
-                    stream.acceptWaveform(input, SAMPLE_RATE);
-                    if (!recognizer.isReady(stream)) continue;
-                    while (recognizer.isReady(stream)) recognizer.decode(stream);
-                    String text = recognizer.getResult(stream).getText().trim();
-                    if (!text.equals(last) && !recording.cancelled) {
-                        JSObject partial = new JSObject();
-                        partial.put("text", text);
-                        notifyListeners("voicePartial", partial);
-                        last = text;
-                    }
+            String last = "";
+            while (!recording.cancelled) {
+                float[] input = audio.take();
+                if (input.length == 0) break;
+                stream.acceptWaveform(input, SAMPLE_RATE);
+                if (!recognizer.isReady(stream)) continue;
+                do { recognizer.decode(stream); } while (recognizer.isReady(stream));
+                String text = recognizer.getResult(stream).getText().trim();
+                if (!text.isEmpty() && !text.equals(last) && !recording.cancelled) {
+                    if (last.isEmpty()) android.util.Log.d("XingxuVoice", "firstPartialMs=" +
+                        (SystemClock.elapsedRealtime() - startedAt) + " queuedFrames=" + audio.size());
+                    JSObject partial = new JSObject();
+                    partial.put("text", text);
+                    notifyListeners("voicePartial", partial);
+                    last = text;
                 }
-                if (recording.failed) throw new IOException("Microphone unavailable");
-                if (recording.cancelled) return "";
-                stream.acceptWaveform(new float[SAMPLE_RATE / 2], SAMPLE_RATE);
-                stream.inputFinished();
-                while (recognizer.isReady(stream)) recognizer.decode(stream);
-                return recognizer.getResult(stream).getText().trim();
-            } finally { stream.release(); }
-        } finally { recognizer.release(); }
+            }
+            if (recording.failed) throw new IOException("Microphone unavailable");
+            if (recording.cancelled) return "";
+            stream.acceptWaveform(new float[SAMPLE_RATE / 2], SAMPLE_RATE);
+            stream.inputFinished();
+            while (recognizer.isReady(stream)) recognizer.decode(stream);
+            return recognizer.getResult(stream).getText().trim();
+        } finally { stream.release(); }
     }
 }

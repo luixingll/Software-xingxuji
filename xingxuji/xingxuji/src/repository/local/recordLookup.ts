@@ -1,6 +1,7 @@
 import { openArchiveDb } from './db'
 import { activeArchiveId } from './activeArchive'
 import { entryTables } from '../types'
+import { isLocked } from '../../lib/privacy.js'
 import { searchSize } from '../../lib/recordSearch.js'
 
 const tables = { ...entryTables, diary:'diary_entry', wish:'wishlist' }
@@ -12,7 +13,7 @@ const text = (keys: string[]) => keys.map(key => `coalesce(${json(key)},'')`).jo
 const day = "coalesce(record_date,date(created_at,'+8 hours'))"
 
 function scopedRecordRows(kinds: string[]) {
-  return kinds.filter(kind=>kind !== 'contact' && Object.hasOwn(tables,kind)).map(kind => `
+  return kinds.filter(kind=>!isLocked(kind) && kind !== 'contact' && Object.hasOwn(tables,kind)).map(kind => `
     select uuid as id,'${kind}' as kind,${day} as day,created_at,is_archived,
     coalesce(${json('title')},'未命名记录') as title,
     coalesce(${descriptions.map(json).join(',')},'') as body, ${text(fields)} as searchable

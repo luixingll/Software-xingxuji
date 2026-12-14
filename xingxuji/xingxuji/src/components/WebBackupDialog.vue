@@ -1,11 +1,9 @@
 <script setup>
 import { onMounted, ref, shallowRef } from 'vue'
 import { Download, X } from 'lucide-vue-next'
-import { archiveOlderEntries } from '../repository/index.ts'
 import { applyWebBackup, exportWebArchive, listWebBackups, prepareWebZip } from '../repository/cloud/backup.ts'
 import { downloadBlob } from '../repository/local/fileExport.ts'
 import { localDate } from '../lib/dates.js'
-import DatePickerWithCalendar from './DatePickerWithCalendar.vue'
 import LoadState from './LoadState.vue'
 
 const emit = defineEmits(['close'])
@@ -18,8 +16,6 @@ const listError = ref('')
 const error = ref('')
 const notice = ref('')
 const progress = ref('')
-const cutoff = ref('')
-const archiveConfirmed = ref(false)
 
 async function refresh() {
   listError.value = ''
@@ -66,20 +62,12 @@ const restore = () => perform(async () => {
   notice.value = `已恢复 ${restored} 条记录。`
   await refresh()
 })
-const archive = () => {
-  if (!archiveConfirmed.value) { archiveConfirmed.value = true; return }
-  void perform(async () => {
-    const count = await archiveOlderEntries(cutoff.value)
-    notice.value = `已归档 ${count} 条记录。`
-    archiveConfirmed.value = false
-  })
-}
 </script>
 
 <template>
   <dialog ref="dialog" class="panel backup-dialog" aria-labelledby="web-backup-title" @cancel.prevent="!busy && emit('close')">
     <div class="dialog-heading">
-      <h2 id="web-backup-title">数据备份与归档</h2>
+      <h2 id="web-backup-title">数据备份与恢复</h2>
       <button class="icon-btn" type="button" aria-label="关闭备份" :disabled="busy" @click="emit('close')"><X :size="20" /></button>
     </div>
     <div class="backup-buttons">
@@ -103,12 +91,6 @@ const archive = () => {
       <button class="btn btn-primary" type="button" :disabled="busy" @click="restore">确认合并</button>
       <button class="btn btn-quiet" type="button" :disabled="busy" @click="pending = undefined">取消</button>
     </div>
-    <form class="backup-archive grid gap-2" @submit.prevent="archive">
-      <h3>归档旧记录</h3>
-      <DatePickerWithCalendar v-model="cutoff" label="归档日期" :max="localDate()" required
-        @update:model-value="archiveConfirmed = false" />
-      <button class="btn btn-quiet justify-self-start" type="submit" :disabled="busy || !cutoff">{{ archiveConfirmed ? '确认归档' : '归档' }}</button>
-    </form>
     <p v-if="busy" role="status" class="muted">{{ progress || '正在处理…' }}</p>
     <p v-else-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="status-error" role="alert">{{ error }}</p>

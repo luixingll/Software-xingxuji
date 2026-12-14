@@ -2,10 +2,10 @@ import { readonly, ref, shallowRef, watch } from 'vue'
 import { appStore } from '../../stores/appStore.js'
 import { archiveCloudSession, cloudBound, cloudUser, suspendArchiveCloud } from '../../lib/supabase.js'
 import { imageKitPhotoId, imageKitMetadata, newImageKitPhotoId } from '../../lib/imageKitIdentity.js'
-import { flushImageKitQueue, stopOptionalImageKitUploads, uploadImageKitAvatar } from '../../lib/imageKitPhotos.js'
+import { flushImageKitQueue, imageKitQueueStatus, stopOptionalImageKitUploads, uploadImageKitAvatar } from '../../lib/imageKitPhotos.js'
 import { nativeActive } from '../../utils/nativeLifecycle.js'
 import { oldAvatarBlob, readLocalAvatar } from '../../lib/avatarImage.js'
-import { cloudErrorCategory, cloudSyncMessage, requestWithTimeout } from '../../utils/requestWithTimeout.js'
+import { cloudErrorCategory, cloudSyncMessage, requestWithTimeout, retryCloudRead } from '../../utils/requestWithTimeout.js'
 import { openArchiveDb } from './db'
 import { activeArchiveId, archiveChanged, assertArchive, migrateLegacyProfileAvatar, reloadLocalArchive, reloadLocalProfile, runLocalWrite, writeState, writeStored } from './index'
 import { parseRow, purgedRecord, purgedRecordData, stamp, toStored } from './model'
@@ -237,7 +237,17 @@ export async function planSync() {
   const profile = activeArchiveId.value
   const existing = await binding(profile)
   if (existing && existing.account_id !== user.id) throw new Error('这个档案已绑定其他云账号。请切换档案后再试。')
-  const anyCloud = check(await client.from('archive_sync_records').select('uuid').neq('entity','profiles').is('deleted_at',null).limit(1)).length
+  // Re-enabling a known binding does not need the initial merge probe.
+  if (existing) {
+    assertArchive(profile)
+    return { profile, account:user.id, cloud:false, local:false, existing:true }
+  }
+  if (navigator.onLine === false) throw Object.assign(new Error('当前离线'),{code:'NETWORK'})
+  const anyCloud = await retryCloudRead(async signal => {
+    const result = await client.from('archive_sync_records').select('uuid').neq('entity','profiles')
+      .is('deleted_at',null).limit(1).abortSignal(signal)
+    return check(result).length
+  },()=>profile===activeArchiveId.value && user.id===cloudUser.value?.id)
   const db = await openArchiveDb()
   const anyLocal = (await db.select(order.filter(table => table !== 'profiles').map(table =>
     `SELECT 1 FROM ${table} WHERE profile_id=? AND deleted_at IS NULL`).join(' UNION ALL ') + ' LIMIT 1',
@@ -275,8 +285,8 @@ export async function enableSync(plan: Awaited<ReturnType<typeof planSync>>) {
   })
   await loadProfileBinding(plan.profile,runToken)
   window.dispatchEvent(new Event('xingxuji:notification-binding'))
-  try { await syncNow(); return { synced: true } }
-  catch { return { synced: false } }
+  try { await syncNow({manual:true}); return { synced: true } }
+  catch { queueSync(); return { synced: false } }
 }
 
 export async function disableSync() {
@@ -584,7 +594,14 @@ async function pullThumbnails(client, account, profile, token) {
 }
 
 export function syncNow({ manual = false } = {}): Promise<void> {
-  if (task) { requested = true; return task }
+  if (task) {
+    if (!manual) { requested = true; return task }
+    const owner = activeArchiveId.value, epoch = runToken
+    return task.catch(()=>{}).then(()=>{
+      assertRun(owner,epoch)
+      return syncNow({manual:true})
+    })
+  }
   const profile = activeArchiveId.value
   const token = runToken
   const syncBatchAt = stamp()
@@ -598,7 +615,7 @@ export function syncNow({ manual = false } = {}): Promise<void> {
       if (navigator.onLine === false) throw new Error('当前离线，联网后会重试。')
       const { client, user } = await archiveCloudSession()
       if (user.id !== current.account_id) throw new Error('登录账号与当前档案绑定不一致。')
-      void flushImageKitQueue({client,owner:user.id,scope:profile}).catch(()=>{})
+      if (!manual) void flushImageKitQueue({client,owner:user.id,scope:profile}).catch(()=>{})
       let profileError
       try { await syncProfile(client,user.id,profile,token) }
       catch (error) { assertRun(profile,token); profileError = error }
@@ -646,7 +663,15 @@ export function syncNow({ manual = false } = {}): Promise<void> {
       await reconcilePhotoTrash(profile)
       const downloadsFailed = await pullThumbnails(client, user.id, profile, token)
       assertRun(profile, token)
-      if (uploadsFailed || downloadsFailed || profileError?.code === 'AVATAR_PENDING') {
+      // Publish the record before retrying photo attachments. Don't report success for queued photos.
+      let pendingPhotos = false
+      if (manual) {
+        await flushImageKitQueue({client,owner:user.id,scope:profile,reset:true})
+        assertRun(profile,token)
+        pendingPhotos = (await imageKitQueueStatus()) > 0
+        assertRun(profile,token)
+      }
+      if (pendingPhotos || uploadsFailed || downloadsFailed || profileError?.code === 'AVATAR_PENDING') {
         throw Object.assign(new Error('部分内容待补传'),{ code:'PARTIAL' })
       }
       if (deferred) throw new Error(`有 ${deferred} 条记录未通过云端校验，已保留在本机，可在编辑后重试同步。`)
@@ -680,7 +705,8 @@ export function queueSync() {
   clearTimeout(retryTimer)
   const token = runToken
   const attempt = (number: number) => {
-    void syncNow().catch(() => {
+    void syncNow().catch(error => {
+      if (error?.code==='AUTH' || error?.code==='BIZ') return
       if (token === runToken && navigator.onLine !== false && number < retryDelays.length && !retryTimer) {
         schedule(retryDelays[number], number + 1)
       }

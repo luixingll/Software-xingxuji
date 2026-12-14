@@ -1,4 +1,5 @@
 <script setup>
+import { isLocked } from '../../lib/privacy.js'
 import { computed,ref,watch } from 'vue'
 import CenteredDialog from '../CenteredDialog.vue'
 import { cloudUser,supabase } from '../../lib/supabase.js'
@@ -32,7 +33,7 @@ async function load(next = page.value) {
   loading.value = true
   errorMessage.value = ''
   try {
-    const result = await listWebRecordTrash(supabase,account,next)
+    const result = await listWebRecordTrash(supabase,account,next,Object.keys(webTrashModules).filter(kind => !isLocked(kind)))
     if (current!==revision || account!==owner.value) return
     total.value = result.total
     if (next>pages.value) {
@@ -40,7 +41,7 @@ async function load(next = page.value) {
       return
     }
     page.value = next
-    rows.value = result.rows
+    rows.value = result.rows.filter(row => !isLocked(row.entity))
   } catch {
     if (current===revision) errorMessage.value = '暂时无法读取回收站，请稍后重试。'
   } finally {
@@ -87,7 +88,7 @@ async function change(row,purge) {
       <span class="font-semibold">记录回收站</span>
     </summary>
     <div class="grid gap-3">
-      <p class="muted">阅读、运动、观影等可附图记录保留 30 天。</p>
+      <p class="muted">专注、阅读、观影等记录在回收站保留 30 天。</p>
       <p v-if="errorMessage" class="status-error" role="alert">{{ errorMessage }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <button v-if="errorMessage" type="button" class="btn btn-quiet justify-self-start" :disabled="loading"

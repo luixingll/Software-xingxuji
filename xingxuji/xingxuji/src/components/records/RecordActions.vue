@@ -1,9 +1,12 @@
 <script setup>
-import { Archive, ArchiveRestore, Copy, Ellipsis, Pencil, Trash2 } from 'lucide-vue-next'
+import { useRouter, useRoute } from 'vue-router'
+import { Orbit, Archive, ArchiveRestore, Copy, Ellipsis, Pencil, Trash2 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { copyText } from '../../utils/clipboard.js'
 
-const props = defineProps({ name:String, items:Array, busy:Boolean, archived:Boolean, detail:Boolean, copyContent:String })
+const route=useRoute(), router=useRouter()
+const atlasKind=computed(()=>route.params.id && (route.name==='record-photo-detail'?route.params.kind:['social','essay'].includes(route.name)?route.name:null))
+const props = defineProps({ starKey:String, name:String, items:Array, busy:Boolean, archived:Boolean, detail:Boolean, copyContent:String })
 const emit = defineEmits(['select'])
 const panel = ref(null), trigger = ref(null)
 const notice = ref('')
@@ -17,6 +20,7 @@ const options = computed(() => props.items || [
 function close() { panel.value?.close(); trigger.value?.focus() }
 async function act(key) {
   close()
+  if(key==='atlas')return router.push({name:'atlas',query:{star:props.starKey||atlasKind.value+':'+route.params.id}})
   if (key !== 'copy') { emit('select',key); return }
   notice.value = await copyText(props.copyContent) ? '已复制全文' : '暂时无法复制'
   clearTimeout(noticeTimer)
@@ -33,6 +37,7 @@ onBeforeUnmount(() => clearTimeout(noticeTimer))
     <div>
       <span class="sheet-handle"></span>
       <header class="sheet-heading"><h2 class="truncate">{{ name }}</h2><button type="button" class="text-button shrink-0" autofocus @click="close">关闭</button></header>
+      <button v-if="detail && (starKey||atlasKind)" type="button" class="action-row" @click="act('atlas')"><Orbit :size="18"/>在星图中查看</button>
       <button v-for="item in options" :key="item.key" type="button" class="action-row"
         :class="{ 'action-danger':item.danger }" :disabled="busy || item.disabled" @click="act(item.key)">
         <component :is="item.icon" v-if="item.icon" :size="18" aria-hidden="true" /> {{ item.label }}

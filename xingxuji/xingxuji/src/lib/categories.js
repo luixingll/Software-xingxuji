@@ -1,3 +1,8 @@
+export const categoryPinLimit = 4
+export function appendCategoryPin(ids, id) {
+  return ids.length >= categoryPinLimit || ids.includes(id) ? ids : [...ids, id]
+}
+
 import { socialTypeLabel } from './socialRecords.js'
 
 export const categoryModules = {

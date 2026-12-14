@@ -74,10 +74,8 @@ function dashboardDay(profile: string, today: string) {
   const daily = (table, kind) => `SELECT uuid AS id,'${kind}' AS kind,${table === 'habit_checkins' ?
     "coalesce(json_extract(data,'$.title'),'习惯打卡')" : 'title'} AS title,created_at,record_date,data FROM ${table}
     WHERE ${visible} AND record_date=?`
-  const activity = `WITH day AS (${tables.map(([table, kind]) => daily(table, kind)).join(' UNION ALL ')} UNION ALL
-      SELECT uuid,'diary','写了一篇日记',created_at,record_date,'{}' FROM diary_entry
-      WHERE ${visible} AND is_private=0 AND record_date=? )`
-  const bindings = [...tables, null].flatMap(() => [profile, today])
+  const activity = `WITH day AS (${tables.map(([table, kind]) => daily(table, kind)).join(' UNION ALL ')})`
+  const bindings = tables.flatMap(() => [profile, today])
   return {activity, bindings}
 }
 

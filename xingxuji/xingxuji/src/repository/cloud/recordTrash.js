@@ -1,18 +1,18 @@
 import { requestWithTimeout } from '../../utils/requestWithTimeout.js'
 
 export const webTrashModules = Object.freeze({
-  book_record:'阅读',sport_record:'运动',movie_record:'观影',travel_record:'旅行',social_record:'情谊',
+  study_record:'专注记录',book_record:'阅读',sport_record:'运动',movie_record:'观影',travel_record:'旅行',social_record:'情谊',
   essay_record:'随笔',diary_entry:'日记',wishlist:'愿望',wishlist_logs:'愿望留痕',contacts:'好友录',
 })
 export const webTrashPageSize = 20
 const retention = 30 * 24 * 60 * 60 * 1000
 const cutoff = () => new Date(Date.now()-retention).toISOString()
 
-export async function listWebRecordTrash(client,owner,page) {
+export async function listWebRecordTrash(client,owner,page,entities=Object.keys(webTrashModules)) {
   const start = (page-1)*webTrashPageSize
   const { data,error,count } = await requestWithTimeout(signal => client.from('archive_sync_records')
     .select('entity,uuid,version_at,deleted_at,payload',{ count:'exact' })
-    .eq('user_id',owner).in('entity',Object.keys(webTrashModules)).gte('deleted_at',cutoff())
+    .eq('user_id',owner).in('entity',entities).gte('deleted_at',cutoff())
     .or('payload->>archive_purged.is.null,payload->>archive_purged.neq.true')
     .order('deleted_at',{ ascending:false }).order('entity').order('uuid')
     .range(start,start+webTrashPageSize-1).abortSignal(signal))

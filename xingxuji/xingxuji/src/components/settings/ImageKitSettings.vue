@@ -3,7 +3,7 @@ import { computed,onMounted,onBeforeUnmount,ref,watch } from 'vue'
 import { appStore } from '../../stores/appStore.js'
 import { activeArchiveId } from '../../repository/local/activeArchive.ts'
 import { cloudUser } from '../../lib/supabase.js'
-import { changeImageKitMode,changeImageKitNetworkPreference,imageKitAuditIssues,imageKitDataSaver,imageKitProgress,imageKitQueueStatus,imageKitRequired,imageKitSettings,imageKitWifiOnly } from '../../lib/imageKitPhotos.js'
+import { flushImageKitQueue,imageKitWaitingWifi,changeImageKitMode,changeImageKitNetworkPreference,imageKitAuditIssues,imageKitDataSaver,imageKitProgress,imageKitQueueStatus,imageKitRequired,imageKitSettings,imageKitWifiOnly } from '../../lib/imageKitPhotos.js'
 import { clearImageKitCache,imageKitCacheLimit,imageKitCacheStats } from '../../lib/imageKitStorage.js'
 import { imageKitCleanupCount,pendingImageKitRemovals,restoreImageKitRemoval } from '../../lib/imageKitPhotoRecovery.js'
 
@@ -25,7 +25,10 @@ const kinds = {
 const expiry = new Intl.DateTimeFormat('zh-CN',{ month:'short',day:'numeric',hour:'2-digit',minute:'2-digit' })
 
 async function refresh() {
-  pending.value = await imageKitQueueStatus().catch(()=>0)
+  const scope = activeArchiveId.value, owner = cloudUser.value?.id
+  const next = await imageKitQueueStatus().catch(()=>pending.value)
+  if(scope!==activeArchiveId.value || owner!==cloudUser.value?.id)return
+  pending.value = next
   stats.value = await imageKitCacheStats().catch(()=>stats.value)
 }
 
@@ -51,18 +54,30 @@ async function run(task) {
   finally { await refresh(); busy.value = false }
 }
 
+async function retryPhotos(allowMobile=false) {
+  await run(async()=>{
+    if (navigator.onLine===false) throw new Error('当前离线，联网后会自动补传。')
+    await flushImageKitQueue({reset:true,allowMobile})
+    message.value = await imageKitQueueStatus() ? '仍有照片待补传，已保留在本机，稍后自动重试。' : '照片补传完成。'
+  })
+}
+
 onMounted(() => {
+  window.addEventListener('xingxuji:imagekit-status',refresh)
   window.addEventListener('xingxuji:imagekit-change',refresh)
   window.addEventListener('xingxuji:imagekit-removals',refreshRemovals)
   window.addEventListener('online',refreshCleanupCount)
   void refresh()
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('xingxuji:imagekit-status',refresh)
   window.removeEventListener('xingxuji:imagekit-change',refresh)
   window.removeEventListener('xingxuji:imagekit-removals',refreshRemovals)
   window.removeEventListener('online',refreshCleanupCount)
 })
 watch([() => cloudUser.value?.id,activeArchiveId], () => {
+  pending.value = 0
+  void refresh()
   removals.value = []
   cleanupCount.value = 0
   void refreshRemovals()
@@ -86,6 +101,11 @@ watch([() => cloudUser.value?.id,activeArchiveId], () => {
       <input type="checkbox" :checked="imageKitDataSaver" @change="changeImageKitNetworkPreference('save-data',$event.target.checked)" /> 省流模式
     </label>
     <p v-if="cloudUser || pending" class="muted" aria-live="polite">{{ imageKitProgress ? `自动补传中 ${imageKitProgress.done} / ${imageKitProgress.total}` : pending ? `待补传 ${pending} 张（符合上传条件后自动重试）` : imageKitAuditIssues ? `${imageKitAuditIssues} 张图片引用待核对` : '全部图片已上传' }}</p>
+    <template v-if="pending && imageKitSettings && !imageKitProgress">
+      <p v-if="imageKitWaitingWifi && imageKitWifiOnly" class="muted">正在等待 Wi-Fi。可单次允许使用移动数据，保留原有设置。</p>
+      <button type="button" class="btn btn-quiet justify-self-start" :disabled="busy"
+        @click="retryPhotos(Boolean(imageKitWaitingWifi && imageKitWifiOnly))">{{ imageKitWaitingWifi && imageKitWifiOnly ? '本次使用移动数据补传' : '立即补传' }}</button>
+    </template>
     <p v-if="cleanupCount" class="muted" aria-live="polite">{{ cleanupCount }} 个云端文件待清理</p>
     <details v-if="removals.length" class="grid">
       <summary class="min-h-11 cursor-pointer">最近删除的图片 · {{ removals.length }} 张</summary>

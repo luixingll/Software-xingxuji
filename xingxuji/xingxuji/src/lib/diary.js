@@ -18,7 +18,7 @@ export function diaryWeekday(day) {
 
 export function diaryDraft(row = {}) {
   return { category_id:row.category_id ?? null,title: row.title ?? '', content: row.content ?? '', mood: row.mood ?? null, weather: row.weather ?? null,
-    tags: [...(row.tags ?? [])], is_private: row.is_private ?? true, images: normalizePhotoImages(row.images),
+    tags: [...(row.tags ?? [])], is_private: row.is_private ?? Boolean(row.id), images: normalizePhotoImages(row.images),
     calendar_date: row.calendar_date ?? null }
 }
 
@@ -93,6 +93,12 @@ export function diaryMarkdown(content) {
       last = null
       continue
     }
+    const heading = line.match(/^\s{0,3}#{1,6}\s+(.+)$/)
+    if (heading) {
+      blocks.push({ type:'h4',lines:[heading[1]] })
+      last = null
+      continue
+    }
     const quote = line.match(/^\s*>\s?(.*)$/)
     const item = line.match(/^\s*(?:([-+*])|(\d+)\.)\s+(.*)$/)
     const type = quote ? 'blockquote' : item ? (item[1] ? 'ul' : 'ol') : 'p'
@@ -103,6 +109,17 @@ export function diaryMarkdown(content) {
     last.lines.push(quote ? quote[1] : item ? item[3] : line)
   }
   return blocks
+}
+
+// List and search snippets can start or end in the middle of an emphasis span.
+export function journalPreview(content) {
+  return diaryMarkdown(content || '').flatMap(({type,lines}) => lines.map((line,index) => {
+    const prefix = type==='ul' ? '• ' : type==='ol' ? (index+1)+'. ' : type==='blockquote' ? '│ ' : ''
+    return markdownInline(prefix+line).map(part => {
+      const clipped = !part.bold && /\*\*|__/.test(part.text)
+      return {text:clipped ? part.text.replace(/\*\*|__/g,'') : part.text,bold:!!part.bold || clipped || type==='h4'}
+    })
+  }))
 }
 
 export function localDiaryOverview(rows, { today, month, term, filter, page, archivePage,categoryId,dateFrom,dateTo }) {

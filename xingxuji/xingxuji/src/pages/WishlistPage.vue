@@ -27,6 +27,7 @@ const router = useRouter()
 const route = useRoute()
 const today = ref(localDate())
 const period=computed(()=>({...filterRange(selectionFilter,today.value),categoryId:selectionFilter.categoryId,archived:Boolean(selectionFilter.archived),status:selectionFilter.status}))
+const celebrating=ref(false)
 const opened = reactive({ upcoming:false, past:false, someday:false, fulfilled:false, archived:false })
 let chooseFirst = true
 const pages = reactive(Object.fromEntries(Object.keys(wishGroups).map(key => [key, 1])))
@@ -230,6 +231,7 @@ async function saved(row) {
   } else if (mode === 'fulfill') {
     leaving.value = wish.id
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) await new Promise(resolve => setTimeout(resolve, 170))
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches) celebrating.value=true
     openGroup('fulfilled')
     pages.fulfilled = 1
     notice.value = '这条愿望已实现。'
@@ -246,6 +248,9 @@ function afterDraw(message) {
 </script>
 
 <template>
+  <div v-if="celebrating" class="wish-ascent" aria-hidden="true" @animationend.self="celebrating=false">
+    <span>✦</span><strong>又一个愿望，成为了现实。</strong>
+  </div>
   <section v-if="!selection" class="wish-page compact-page" aria-labelledby="wishlist-heading">
     <PageHeader compact title="星愿罐" title-id="wishlist-heading" :mark="Sparkles">
       <template #actions>
@@ -352,6 +357,12 @@ function afterDraw(message) {
 </template>
 
 <style scoped>
+.wish-ascent{position:fixed;inset:0;z-index:120;pointer-events:none;background:radial-gradient(ellipse at center,#281336db,transparent 72%);animation:wish-glow 2.5s both;display:grid;place-items:center;color:#fff3dc}
+.wish-ascent strong{font:600 19px var(--serif);text-shadow:0 2px 6px #211126}
+.wish-ascent span{position:absolute;color:#ffe29b;font-size:48px;text-shadow:0 0 30px #ffb451,0 0 50px #fff;animation:wish-flight 2.5s both}
+@keyframes wish-glow{0%,100%{opacity:0}18%,78%{opacity:1}}
+@keyframes wish-flight{0%{transform:translateY(38vh) scale(.2)}45%{transform:translateY(-12vh) rotate(140deg) scale(1.4)}100%{transform:translate(14vw,-40vh) rotate(270deg) scale(.2)}}
+
 .wish-summary-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-block:1px solid var(--line); padding:10px 0; }
 .wish-summary-grid div { display:flex; flex-direction:column-reverse; align-items:center; color:var(--muted); white-space:nowrap; }
 .wish-summary-grid div+div { border-inline-start:1px solid var(--line); }

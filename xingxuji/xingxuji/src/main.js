@@ -27,6 +27,7 @@ const router = createRouter({
     { path: '/welcome', component: () => import('./pages/WelcomePage.vue'), name: 'welcome', meta: { title: '欢迎' } },
     { path: '/about', component: () => import('./pages/AboutPage.vue'), name: 'about', meta: { title: '关于作者', public: true } },
     { path: '/', redirect: { name: 'home' } },
+    { path: '/atlas', component: () => import('./pages/AtlasPage.vue'), name:'atlas', meta:{ section:'atlas', title:'人生星图' } },
     { path: '/home', component: () => import('./pages/DashboardPage.vue'), name: 'home', meta: { section: 'home', title: '动态首页' } },
     { path: '/wishlist', component: () => import('./pages/WishlistPage.vue'), name: 'wishlist', meta: { title: '星愿罐' } },
     { path: '/diary', component: () => import('./pages/DiaryPage.vue'), name: 'diary', meta: { title: '朝夕簿' } },
@@ -98,6 +99,7 @@ router.beforeEach(to => {
   to.meta.backTo = to.name === 'record-photo-detail' ? { name:'record-detail', params:{ kind:to.params.kind } }
     : to.params.id ? { name:to.name, params:{ id:'' } } : { name:'records' }
 })
+router.beforeEach(to=>{ if(to.query.from==='atlas' && to.name!=='atlas')to.meta.backTo={name:'atlas',query:{resume:'1'}} })
 router.afterEach((to) => {
   const title = to.meta.title ?? '动态首页'
   document.title = `${title} · 星序集`
